@@ -24,6 +24,11 @@ import { startUpdatePrompt } from './update-prompt'
 import { initializeTransitSearch } from './transit-search'
 import { initializeVisualPro } from './visual-pro'
 import { initializePrivacySupport } from './privacy-support'
+import {
+  generateScheduleDraftWithDevAi,
+  initializeDevAiStudio,
+  type DevAiScheduleDraft,
+} from './dev-ai-studio'
 import { prefixCompanies, prefixEntries, type PrefixEntry } from './prefix-directory'
 import { normalizeSearch } from './search'
 import { isDeveloperAccount } from './roles'
@@ -74,7 +79,7 @@ let schedules: Schedule[] = []
 let completedTrips: CompletedTrip[] = []
 let localCompletedTrips: CompletedTrip[] = []
 let completedTripsRulesPending = false
-let activeView: 'available' | 'mine' | 'completed' | 'transit' | 'announcements' | 'chat' | 'visual-pro' | 'privacy' | 'admin' = 'available'
+let activeView: 'available' | 'mine' | 'completed' | 'transit' | 'announcements' | 'chat' | 'visual-pro' | 'privacy' | 'dev-ai' | 'admin' = 'available'
 let activeAdminPanel: 'schedules' | 'conversations' = 'schedules'
 let activeAdminScheduleTab: 'in-use' | 'free' | 'completed' = 'in-use'
 let authMode: 'login' | 'signup' = 'login'
@@ -126,6 +131,47 @@ const visualPro = initializeVisualPro(showToast)
 initializeThemeToggle(() => visualPro.resetToDefaultIfPro())
 const announcements = initializeAnnouncements(showToast)
 const privacySupport = initializePrivacySupport(showToast)
+const devAiStudio = initializeDevAiStudio({
+  showToast,
+  onApplyScheduleDraft: (draft) => openScheduleDialogWithDraft(draft),
+  onOpenAnnouncementDraft: (draft) => announcements.openDraftEditor(draft),
+  getRecentIncidents: () =>
+    getAllCompletedTrips('team')
+      .filter(
+        (trip) =>
+          trip.report.vehicleProblems === 'sim' ||
+          trip.report.routeProblems === 'sim' ||
+          trip.report.hadDelays === 'sim' ||
+          trip.report.safetyIssue === 'sim',
+      )
+      .slice(0, 12)
+      .map((trip) => {
+        const parts: string[] = [
+          `Linha: ${trip.route}`,
+          `Empresa: ${trip.company || 'Não informada'}`,
+          `Prefixo: ${trip.prefix || 'Não informado'}`,
+          `Motorista: ${trip.driverName}`,
+          `Data: ${trip.date}`,
+        ]
+        if (trip.report.vehicleProblems === 'sim') {
+          parts.push(`Problema no carro: ${trip.report.vehicleProblemsDetails || 'Sim'}`)
+        }
+        if (trip.report.routeProblems === 'sim') {
+          parts.push(`Problema na linha: ${trip.report.routeProblemsDetails || 'Sim'}`)
+        }
+        if (trip.report.hadDelays === 'sim') {
+          parts.push(`Atrasos: ${trip.report.delaysJustification || 'Sim'}`)
+        }
+        if (trip.report.safetyIssue === 'sim') {
+          parts.push(`Risco de segurança: ${trip.report.safetyReason || 'Sim'}`)
+        }
+        return {
+          id: trip.id,
+          label: `${trip.route} · ${trip.date} · ${trip.driverName}`,
+          rawText: parts.join(' | '),
+        }
+      }),
+})
 
 function setPrefixPickerOpen(open: boolean) {
   prefixOptions.hidden = !open
@@ -1013,6 +1059,7 @@ async function activateUserSession(user: User, profile: UserProfile) {
     document.querySelector<HTMLElement>('#driver-avatar')!.textContent = profile.displayName.charAt(0).toUpperCase()
     document.querySelector<HTMLElement>('#user-role')!.textContent =
       isDeveloper ? 'DESENVOLVEDOR' : isAdmin ? 'ADMINISTRADOR' : 'MOTORISTA'
+    document.querySelector<HTMLButtonElement>('#dev-ai-nav')!.classList.toggle('is-hidden', !isDeveloper)
     document.querySelector<HTMLButtonElement>('#admin-nav')!.classList.toggle('is-hidden', !isAdmin)
     activeView = 'available'
     clearCloudListeners()
@@ -1022,6 +1069,7 @@ async function activateUserSession(user: User, profile: UserProfile) {
     listenConversations()
     announcements.start(isDeveloper)
     privacySupport.start(user, profile, isAdmin, isDeveloper)
+    devAiStudio.start(isDeveloper)
     void visualPro.syncSession(user.uid, isDeveloper)
     void setDoc(doc(firestore, 'directory', user.uid), {
       displayName: profile.displayName,
@@ -1242,6 +1290,7 @@ function render() {
   document.querySelector('#chat-page')!.classList.toggle('is-hidden', activeView !== 'chat')
   document.querySelector('#visual-pro-page')!.classList.toggle('is-hidden', activeView !== 'visual-pro')
   document.querySelector('#privacy-page')!.classList.toggle('is-hidden', activeView !== 'privacy')
+  document.querySelector('#dev-ai-page')!.classList.toggle('is-hidden', activeView !== 'dev-ai')
   document.querySelector('#admin-page')!.classList.toggle('is-hidden', activeView !== 'admin')
   document.querySelector<HTMLButtonElement>('#add-schedule')!.classList.toggle('is-hidden', !(isAvailableView && isAdmin))
   document.querySelector('#breadcrumb-current')!.textContent = ({
@@ -1253,6 +1302,7 @@ function render() {
     chat: 'Conversas privadas',
     'visual-pro': 'Visual Pro',
     privacy: 'Privacidade e Contato',
+    'dev-ai': 'Estúdio IA (Dev)',
     admin: 'Painel administrativo',
   })[activeView]
   document.querySelectorAll<HTMLButtonElement>('.nav-link').forEach((button) => {
@@ -1264,6 +1314,15 @@ function render() {
   }
   if (activeView === 'privacy') {
     privacySupport.renderPage()
+    return
+  }
+  if (activeView === 'dev-ai') {
+    if (!isDeveloper) {
+      activeView = 'available'
+      render()
+      return
+    }
+    devAiStudio.renderPage()
     return
   }
   if (activeView === 'completed') {
@@ -1388,8 +1447,9 @@ function render() {
 document.querySelectorAll<HTMLButtonElement>('.nav-link').forEach((button) => {
   button.addEventListener('click', () => {
     setMobileMenuOpen(false)
-    const nextView = button.dataset.view as 'available' | 'mine' | 'completed' | 'transit' | 'announcements' | 'chat' | 'visual-pro' | 'privacy' | 'admin'
+    const nextView = button.dataset.view as 'available' | 'mine' | 'completed' | 'transit' | 'announcements' | 'chat' | 'visual-pro' | 'privacy' | 'dev-ai' | 'admin'
     if (nextView === 'admin' && !isAdmin) return
+    if (nextView === 'dev-ai' && !isDeveloper) return
     if (nextView === activeView) return
     activeView = nextView
     if (nextView !== 'transit') {
@@ -1458,6 +1518,51 @@ document.querySelector<HTMLButtonElement>('#clear-filters')!.addEventListener('c
   render()
 })
 
+function normalizeTimeForInput(raw: string): string {
+  const match = raw.trim().match(/^(\d{1,2}):(\d{2})$/)
+  if (!match) return ''
+  const hours = Number(match[1])
+  const minutes = Number(match[2])
+  if (hours < 0 || hours > 23 || minutes < 0 || minutes > 59) return ''
+  return `${String(hours).padStart(2, '0')}:${String(minutes).padStart(2, '0')}`
+}
+
+function applyDraftToScheduleForm(draft: DevAiScheduleDraft) {
+  const form = document.querySelector<HTMLFormElement>('#schedule-form')!
+  const setField = (name: string, value: string) => {
+    const field = form.elements.namedItem(name)
+    if (field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement) {
+      field.value = value
+    }
+  }
+  if (draft.route) setField('route', draft.route.slice(0, 100))
+  if (draft.company) setField('company', draft.company.slice(0, 60))
+  if (draft.notes) setField('notes', draft.notes.slice(0, 300))
+
+  const dateField = form.elements.namedItem('date')
+  if (dateField instanceof HTMLInputElement && !dateField.value) {
+    const now = new Date()
+    const y = now.getFullYear()
+    const m = String(now.getMonth() + 1).padStart(2, '0')
+    const d = String(now.getDate()).padStart(2, '0')
+    dateField.value = `${y}-${m}-${d}`
+  }
+
+  if (draft.journeys.length > 0) {
+    journeyFields.replaceChildren()
+    draft.journeys.forEach((journey) => {
+      addJourneyRow(normalizeTimeForInput(journey.departure), journey.place.slice(0, 100))
+    })
+  }
+}
+
+function openScheduleDialogWithDraft(draft: DevAiScheduleDraft) {
+  if (!isDeveloper) return
+  openScheduleDialog()
+  applyDraftToScheduleForm(draft)
+  showToast('Escala preenchida pela IA. Confira os campos e publique.')
+}
+
 function openScheduleDialog(schedule?: Schedule) {
   if (!isAdmin) {
     showToast('Somente administradores podem criar ou editar escalas.')
@@ -1470,6 +1575,7 @@ function openScheduleDialog(schedule?: Schedule) {
   activePrefixCompany = 'all'
   journeyFields.replaceChildren()
   editingScheduleId = schedule?.id ?? null
+  document.querySelector<HTMLElement>('#dev-schedule-ai-box')?.classList.toggle('is-hidden', !isDeveloper || Boolean(schedule))
   if (schedule) {
     const values = [
       ['route', schedule.route],
@@ -1548,6 +1654,34 @@ document.addEventListener('click', (event) => {
 
 document.querySelector<HTMLButtonElement>('#add-schedule')!.addEventListener('click', () => {
   if (isAdmin) openScheduleDialog()
+})
+document.querySelector<HTMLButtonElement>('#dev-schedule-ai-fill')?.addEventListener('click', () => {
+  if (!isDeveloper) return
+  const inputEl = document.querySelector<HTMLInputElement>('#dev-schedule-ai-input')
+  const buttonEl = document.querySelector<HTMLButtonElement>('#dev-schedule-ai-fill')
+  const text = inputEl?.value.trim() ?? ''
+  if (text.length < 5) {
+    showToast('Descreva linha e horários com pelo menos 5 caracteres.')
+    return
+  }
+  if (buttonEl) {
+    buttonEl.disabled = true
+    buttonEl.textContent = 'Preenchendo...'
+  }
+  void generateScheduleDraftWithDevAi(text)
+    .then(({ draft }) => {
+      applyDraftToScheduleForm(draft)
+      showToast('Campos preenchidos pelo Firebase AI Logic.')
+    })
+    .catch((error: unknown) => {
+      showToast(error instanceof Error ? error.message : 'Não foi possível preencher com IA.')
+    })
+    .finally(() => {
+      if (buttonEl) {
+        buttonEl.disabled = false
+        buttonEl.textContent = 'Preencher com IA'
+      }
+    })
 })
 document.querySelector<HTMLButtonElement>('#close-dialog')!.addEventListener('click', () => dialog.close())
 document.querySelector<HTMLButtonElement>('#cancel-dialog')!.addEventListener('click', () => dialog.close())
@@ -2524,6 +2658,8 @@ onAuthStateChanged(firebaseAuth, (user) => {
   chatMessages = []
   announcements.stop()
   privacySupport.stop()
+  devAiStudio.stop()
+  document.querySelector<HTMLButtonElement>('#dev-ai-nav')!.classList.add('is-hidden')
   void visualPro.syncSession(null, false)
   document.querySelector<HTMLTextAreaElement>('#driver-chat-input')!.disabled = true
   document.querySelector<HTMLButtonElement>('#driver-chat-form button[type="submit"]')!.disabled = true

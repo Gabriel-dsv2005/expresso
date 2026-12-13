@@ -272,5 +272,16 @@ export function initializeAnnouncements(showToast: (message: string) => void) {
     })()
   })
 
-  return { start, stop }
+  function openDraftEditor(draft: { title: string; markdown: string }) {
+    if (!isDeveloper) {
+      showToast('Somente o desenvolvedor pode publicar ou editar atualizações.')
+      return
+    }
+    showEditor()
+    titleInput.value = draft.title.slice(0, 120)
+    markdownInput.value = draft.markdown.slice(0, 20000)
+    updateMarkdownPreview()
+  }
+
+  return { start, stop, openDraftEditor }
 }

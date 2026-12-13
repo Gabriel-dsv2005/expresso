@@ -87,6 +87,10 @@ export function createAppTemplate(prefixEntryCount: string, prefixCompanyCount: 
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 5 6v6c0 4.6 3 8.4 7 9.5 4-1.1 7-4.9 7-9.5V6l-7-3Z"/><path d="M9.5 12.2 11.2 14l3.5-3.8"/></svg>
         Privacidade e Contato
       </button>
+      <button class="nav-link is-hidden" id="dev-ai-nav" data-view="dev-ai" type="button">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M9.5 3.5V7m5-3.5V7m-5 10v3.5m5-3.5v3.5M3.5 9.5H7m-3.5 5H7m10-5h3.5M17 14.5h3.5"/></svg>
+        Estúdio IA (Dev)
+      </button>
       <button class="nav-link is-hidden" id="admin-nav" data-view="admin" type="button">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19.5h16M6 17V9m6 8V5m6 12v-5M4 9l8-4 8 7"/></svg>
         Painel administrativo
@@ -323,6 +327,10 @@ export function createAppTemplate(prefixEntryCount: string, prefixCompanyCount: 
       <div id="privacy-root"></div>
     </div>
 
+    <div class="page-content is-hidden" id="dev-ai-page">
+      <div id="dev-ai-root"></div>
+    </div>
+
     <footer class="app-global-footer" aria-label="Rodapé do Expresso Horizonte">
       <div class="app-global-footer-brand">
         <strong>Expresso Horizonte</strong>
@@ -378,6 +386,16 @@ export function createAppTemplate(prefixEntryCount: string, prefixCompanyCount: 
         <button type="button" class="icon-button" id="close-dialog" aria-label="Fechar formulário">×</button>
       </div>
       <p class="dialog-description" id="schedule-dialog-description">Preencha os dados da viagem para que outro motorista possa escolhê-la.</p>
+      <div class="dev-schedule-ai-box is-hidden" id="dev-schedule-ai-box">
+        <div class="dev-schedule-ai-head">
+          <span class="section-kicker">ASSISTENTE IA · SOMENTE DEV</span>
+          <small>Descreva linha, empresa e horários para preencher o formulário automaticamente.</small>
+        </div>
+        <div class="dev-schedule-ai-controls">
+          <input id="dev-schedule-ai-input" type="text" maxlength="500" placeholder="Ex.: Linha 506 Serramar saída 06:00 Itaciba, retorno 07:30 Laranjeiras, recolhe 09:10">
+          <button type="button" class="secondary-button" id="dev-schedule-ai-fill">Preencher com IA</button>
+        </div>
+      </div>
       <div class="form-grid">
         <label class="form-field field-wide"><span class="form-field-label">Linha ou destino <span class="required-mark" aria-hidden="true">*</span></span><input name="route" placeholder="Ex.: 506 — Terminal Itacibá" required maxlength="100"></label>
         <label class="form-field"><span class="form-field-label">Data da viagem <span class="required-mark" aria-hidden="true">*</span></span><input name="date" type="date" required></label>

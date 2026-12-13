@@ -1,4 +1,12 @@
 import { getApp, getApps, initializeApp, type FirebaseApp } from 'firebase/app'
+import { initializeAppCheck, ReCaptchaV3Provider, type AppCheck } from 'firebase/app-check'
+import {
+  getAI,
+  getTemplateGenerativeModel,
+  GoogleAIBackend,
+  type AI,
+  type TemplateGenerativeModel,
+} from 'firebase/ai'
 import {
   GoogleAuthProvider as RealGoogleAuthProvider,
   createUserWithEmailAndPassword as realCreateUserWithEmailAndPassword,
@@ -103,6 +111,71 @@ export const firebaseAuth: Auth = isFirebaseConfigured && firebaseApp
 export const firestore: Firestore = isFirebaseConfigured && firebaseApp
   ? getFirestore(firebaseApp)
   : (mockFirestore as unknown as Firestore)
+
+const DEFAULT_RECAPTCHA_SITE_KEY = '6Lcgw0YuAAAAACdVh4FLihZPChyI_eJEvITXrvk1'
+const APPCHECK_DEBUG_STORAGE_KEY = 'expresso_appcheck_debug_token'
+
+let appCheckInstance: AppCheck | null = null
+let aiInstance: AI | null = null
+
+export function isLocalOrPreviewHost(): boolean {
+  if (typeof window === 'undefined') return false
+  const host = window.location.hostname
+  return host === 'localhost' || host === '127.0.0.1' || host === '[::1]' || host.endsWith('.run.app')
+}
+
+export function getSavedAppCheckDebugToken(): string {
+  try {
+    return localStorage.getItem(APPCHECK_DEBUG_STORAGE_KEY)?.trim() ?? ''
+  } catch {
+    return ''
+  }
+}
+
+export function setSavedAppCheckDebugToken(token: string): void {
+  try {
+    const cleaned = token.trim()
+    if (cleaned) localStorage.setItem(APPCHECK_DEBUG_STORAGE_KEY, cleaned)
+    else localStorage.removeItem(APPCHECK_DEBUG_STORAGE_KEY)
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+export function ensureFirebaseAppCheck(): AppCheck | null {
+  if (!isFirebaseConfigured || !firebaseApp || typeof window === 'undefined') return null
+  if (appCheckInstance) return appCheckInstance
+
+  const siteKey = (import.meta.env.VITE_RECAPTCHA_SITE_KEY || DEFAULT_RECAPTCHA_SITE_KEY).trim()
+  if (!siteKey) return null
+
+  if (isLocalOrPreviewHost()) {
+    const envToken = (import.meta.env.VITE_APPCHECK_DEBUG_TOKEN || '').trim()
+    const savedToken = getSavedAppCheckDebugToken()
+    ;(self as unknown as Record<string, unknown>).FIREBASE_APPCHECK_DEBUG_TOKEN =
+      envToken || savedToken || true
+  }
+
+  try {
+    appCheckInstance = initializeAppCheck(firebaseApp, {
+      provider: new ReCaptchaV3Provider(siteKey),
+      isTokenAutoRefreshEnabled: true,
+    })
+    return appCheckInstance
+  } catch (error) {
+    console.warn('Não foi possível inicializar o Firebase App Check.', error)
+    return null
+  }
+}
+
+export function getFirebaseTemplateModel(): TemplateGenerativeModel | null {
+  if (!isFirebaseConfigured || !firebaseApp) return null
+  ensureFirebaseAppCheck()
+  if (!aiInstance) {
+    aiInstance = getAI(firebaseApp, { backend: new GoogleAIBackend() })
+  }
+  return getTemplateGenerativeModel(aiInstance)
+}
 
 export const GoogleAuthProvider = isFirebaseConfigured
   ? RealGoogleAuthProvider

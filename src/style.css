@@ -2156,3 +2156,496 @@ body.dark-mode .visual-pro-filter-tab.active {
   background: #e9a43a;
   color: #102b3c;
 }
+
+/* DEV-only Firebase AI Logic Studio */
+.dev-ai-config-panel,
+.dev-ai-composer-panel,
+.dev-ai-result-panel,
+.dev-ai-history-panel {
+  margin-top: 20px;
+  padding: 20px 22px;
+  border: 1px solid #e4ebee;
+  border-radius: 12px;
+  background: #ffffff;
+}
+
+.dev-ai-config-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 18px;
+}
+
+.dev-ai-inline-field {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.dev-ai-inline-field input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.dev-ai-inline-field .primary-button,
+.dev-ai-inline-field .secondary-button {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.dev-ai-preset-ids,
+.dev-ai-samples {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.dev-ai-sample-btn {
+  min-height: 34px;
+  padding: 0 12px;
+  border: 1px solid #d9e3e7;
+  border-radius: 8px;
+  background: #f6f9fa;
+  color: #2f4b5a;
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+  transition: background .16s ease, border-color .16s ease;
+}
+
+.dev-ai-sample-btn:hover {
+  border-color: #b7c8d0;
+  background: #edf3f5;
+}
+
+.dev-ai-mode-tabs {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 22px;
+  padding: 5px;
+  border: 1px solid #e2eaed;
+  border-radius: 10px;
+  background: #f4f7f9;
+}
+
+.dev-ai-mode-tab {
+  min-height: 40px;
+  padding: 0 16px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: #536b77;
+  font-size: 14px;
+  font-weight: 600;
+  white-space: nowrap;
+  transition: background .16s ease, color .16s ease;
+}
+
+.dev-ai-mode-tab:hover {
+  color: #193446;
+}
+
+.dev-ai-mode-tab.active {
+  background: #ffffff;
+  color: #102b3c;
+  box-shadow: 0 1px 3px rgba(16, 43, 60, .09);
+}
+
+.dev-ai-composer-head,
+.dev-ai-result-head,
+.dev-ai-history-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 14px;
+  margin-bottom: 14px;
+}
+
+.dev-ai-composer-head h2,
+.dev-ai-result-head h3,
+.dev-ai-history-head h3 {
+  margin: 4px 0 4px;
+  color: #193446;
+  font-size: 20px;
+}
+
+.dev-ai-composer-head p,
+.dev-ai-empty-panel p {
+  margin: 0;
+  color: #6a7e88;
+  font-size: 14.5px;
+  line-height: 1.55;
+}
+
+.dev-ai-incidents-bar {
+  margin-bottom: 14px;
+}
+
+.dev-ai-incidents-bar select {
+  width: 100%;
+  min-height: 42px;
+  padding: 0 12px;
+  border: 1px solid #dce4e7;
+  border-radius: 8px;
+  background: #ffffff;
+  color: #193446;
+  font-size: 14.5px;
+}
+
+.dev-ai-composer-actions,
+.dev-ai-result-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 10px;
+  margin-top: 14px;
+}
+
+.dev-ai-result-actions {
+  margin-top: 0;
+}
+
+.dev-ai-composer-actions button,
+.dev-ai-result-actions button {
+  white-space: nowrap;
+}
+
+.dev-ai-loading {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.dev-ai-loading strong {
+  display: block;
+  color: #193446;
+  font-size: 15.5px;
+}
+
+.dev-ai-loading p {
+  margin: 3px 0 0;
+  color: #6a7e88;
+  font-size: 14px;
+}
+
+.dev-ai-spinner {
+  width: 24px;
+  height: 24px;
+  flex: 0 0 24px;
+  border: 2.5px solid #dce5e9;
+  border-top-color: #102b3c;
+  border-radius: 50%;
+  animation: devAiSpin .8s linear infinite;
+}
+
+@keyframes devAiSpin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.dev-ai-error-panel {
+  border-color: #f0c5c5;
+  background: #fff7f7;
+}
+
+.dev-ai-error-text {
+  margin: 0;
+  color: #8f2d2d;
+  font-size: 14.5px;
+  line-height: 1.55;
+}
+
+.dev-ai-meta-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 14px;
+  color: #5c717c;
+  font-size: 14px;
+}
+
+.dev-ai-meta-strip strong {
+  color: #193446;
+}
+
+.dev-ai-table-wrap {
+  overflow-x: auto;
+  border: 1px solid #e6edf0;
+  border-radius: 9px;
+}
+
+.dev-ai-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 14.5px;
+}
+
+.dev-ai-table th,
+.dev-ai-table td {
+  padding: 10px 14px;
+  border-bottom: 1px solid #edf2f4;
+  text-align: left;
+}
+
+.dev-ai-table tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.dev-ai-table th {
+  background: #f7fafb;
+  color: #647984;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: .8px;
+  text-transform: uppercase;
+}
+
+.dev-ai-num {
+  font-variant-numeric: tabular-nums;
+}
+
+.dev-ai-mono {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+}
+
+.dev-ai-markdown-preview {
+  padding: 14px 16px;
+  border: 1px solid #e6edf0;
+  border-radius: 9px;
+  background: #fafcfd;
+}
+
+.dev-ai-history-list {
+  display: grid;
+  gap: 10px;
+}
+
+.dev-ai-history-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 12px 14px;
+  border: 1px solid #e8eef1;
+  border-radius: 9px;
+  background: #fafcfd;
+}
+
+.dev-ai-history-info {
+  min-width: 0;
+}
+
+.dev-ai-history-info strong {
+  display: block;
+  color: #193446;
+  font-size: 14.5px;
+}
+
+.dev-ai-history-meta {
+  display: block;
+  margin-top: 2px;
+  color: #708590;
+  font-size: 12.5px;
+}
+
+.dev-ai-history-info p {
+  margin: 5px 0 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: #536974;
+  font-size: 13.5px;
+}
+
+.dev-ai-hint {
+  margin: 0;
+  color: #708590;
+  font-size: 14px;
+}
+
+.dev-schedule-ai-box {
+  margin: 0 0 18px;
+  padding: 13px 14px;
+  border: 1px solid #dce6ea;
+  border-radius: 10px;
+  background: #f6fafb;
+}
+
+.dev-schedule-ai-head {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin-bottom: 10px;
+}
+
+.dev-schedule-ai-head small {
+  color: #5c737f;
+  font-size: 13px;
+}
+
+.dev-schedule-ai-controls {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.dev-schedule-ai-controls input {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 40px;
+  padding: 0 11px;
+  border: 1px solid #d5e0e4;
+  border-radius: 8px;
+  background: #ffffff;
+  color: #193446;
+  font-size: 14px;
+}
+
+.dev-schedule-ai-controls button {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+@media (max-width: 800px) {
+  .dev-ai-config-grid {
+    grid-template-columns: 1fr;
+  }
+  .dev-ai-inline-field,
+  .dev-schedule-ai-controls {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .dev-ai-history-row {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+}
+
+/* Dark mode & Visual Pro overrides for DEV AI Studio */
+body.dark-mode .dev-ai-config-panel,
+body.dark-mode .dev-ai-composer-panel,
+body.dark-mode .dev-ai-result-panel,
+body.dark-mode .dev-ai-history-panel {
+  border-color: #2c414b;
+  background: #15232c;
+}
+body.dark-mode .dev-ai-mode-tabs {
+  border-color: #2c414b;
+  background: #0f1c24;
+}
+body.dark-mode .dev-ai-mode-tab {
+  color: #a4b9c4;
+}
+body.dark-mode .dev-ai-mode-tab.active {
+  background: #1f3441;
+  color: #eef5f8;
+}
+body.dark-mode .dev-ai-sample-btn {
+  border-color: #354c58;
+  background: #101e26;
+  color: #d6e4ea;
+}
+body.dark-mode .dev-ai-sample-btn:hover {
+  background: #1b2f3b;
+}
+body.dark-mode .dev-ai-composer-head h2,
+body.dark-mode .dev-ai-result-head h3,
+body.dark-mode .dev-ai-history-head h3,
+body.dark-mode .dev-ai-loading strong,
+body.dark-mode .dev-ai-meta-strip strong,
+body.dark-mode .dev-ai-history-info strong {
+  color: #e4edf1;
+}
+body.dark-mode .dev-ai-composer-head p,
+body.dark-mode .dev-ai-empty-panel p,
+body.dark-mode .dev-ai-loading p,
+body.dark-mode .dev-ai-meta-strip,
+body.dark-mode .dev-ai-history-meta,
+body.dark-mode .dev-ai-history-info p,
+body.dark-mode .dev-ai-hint {
+  color: #a7bac3;
+}
+body.dark-mode .dev-ai-incidents-bar select,
+body.dark-mode .dev-schedule-ai-controls input {
+  border-color: #354c58;
+  background: #0f1c24;
+  color: #e0e9ed;
+}
+body.dark-mode .dev-ai-table-wrap,
+body.dark-mode .dev-ai-markdown-preview,
+body.dark-mode .dev-ai-history-row,
+body.dark-mode .dev-schedule-ai-box {
+  border-color: #2c414b;
+  background: #101d25;
+}
+body.dark-mode .dev-ai-table th {
+  background: #15252f;
+  color: #9eb3be;
+}
+body.dark-mode .dev-ai-table td {
+  border-bottom-color: #233640;
+  color: #dce7eb;
+}
+body.dark-mode .dev-ai-error-panel {
+  border-color: #6b2d2d;
+  background: #271516;
+}
+body.dark-mode .dev-ai-error-text {
+  color: #f3b5b5;
+}
+body.dark-mode .dev-ai-spinner {
+  border-color: #354c58;
+  border-top-color: #e9a43a;
+}
+
+body[data-pro-theme]:not([data-pro-theme="padrao"]) .dev-ai-config-panel,
+body[data-pro-theme]:not([data-pro-theme="padrao"]) .dev-ai-composer-panel,
+body[data-pro-theme]:not([data-pro-theme="padrao"]) .dev-ai-result-panel,
+body[data-pro-theme]:not([data-pro-theme="padrao"]) .dev-ai-history-panel {
+  background: var(--bg-card);
+  border-color: var(--border);
+}
+body[data-pro-theme]:not([data-pro-theme="padrao"]) .dev-ai-mode-tabs {
+  background: var(--bg-surface);
+  border-color: var(--border);
+}
+body[data-pro-theme]:not([data-pro-theme="padrao"]) .dev-ai-mode-tab {
+  color: var(--text-muted);
+}
+body[data-pro-theme]:not([data-pro-theme="padrao"]) .dev-ai-mode-tab.active {
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+body[data-pro-theme]:not([data-pro-theme="padrao"]) .dev-ai-table th,
+body[data-pro-theme]:not([data-pro-theme="padrao"]) .dev-ai-markdown-preview,
+body[data-pro-theme]:not([data-pro-theme="padrao"]) .dev-ai-history-row,
+body[data-pro-theme]:not([data-pro-theme="padrao"]) .dev-ai-sample-btn,
+body[data-pro-theme]:not([data-pro-theme="padrao"]) .dev-schedule-ai-box {
+  background: var(--bg-surface);
+  border-color: var(--border);
+  color: var(--text-main);
+}
+body[data-pro-theme]:not([data-pro-theme="padrao"]) .dev-ai-table-wrap {
+  border-color: var(--border);
+}
+body[data-pro-theme]:not([data-pro-theme="padrao"]) .dev-ai-table td {
+  border-bottom-color: var(--border);
+  color: var(--text-main);
+}
+body[data-pro-theme]:not([data-pro-theme="padrao"]) .dev-ai-mono {
+  font-family: var(--font-mono);
+  color: var(--accent);
+}
+body[data-pro-theme]:not([data-pro-theme="padrao"]) .dev-ai-incidents-bar select,
+body[data-pro-theme]:not([data-pro-theme="padrao"]) .dev-schedule-ai-controls input {
+  background: var(--bg-surface);
+  border-color: var(--border);
+  color: var(--text-main);
+}
+
