@@ -1,0 +1,1 @@
+export const DEVELOPER_UID = 'qXTuHJhV2JXsSIFFenTI4MG2HDd2'

@@ -1,0 +1,267 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function isDeveloper() {
+      return signedIn() && request.auth.uid == 'qXTuHJhV2JXsSIFFenTI4MG2HDd2';
+    }
+
+    function isAdmin() {
+      return signedIn()
+        && (isDeveloper()
+          || exists(/databases/$(database)/documents/admins/$(request.auth.uid)));
+    }
+
+    function profileName(uid) {
+      return get(/databases/$(database)/documents/profiles/$(uid)).data.displayName;
+    }
+
+    function validProfile(data) {
+      return data.keys().hasOnly([
+          'displayName', 'email', 'photoURL', 'updatedAt'
+        ])
+        && data.keys().hasAll(['displayName', 'email', 'updatedAt'])
+        && data.displayName is string
+        && data.displayName.size() > 0
+        && data.displayName.size() <= 50
+        && data.email is string
+        && data.updatedAt == request.time
+        && (!('photoURL' in data) || data.photoURL is string);
+    }
+
+    match /admins/{uid} {
+      allow read: if signedIn() && (request.auth.uid == uid || isAdmin());
+      allow write: if false;
+    }
+
+    match /announcements/{announcementId} {
+      function validAnnouncement(data) {
+        return data.keys().hasOnly([
+            'title', 'markdown', 'imageUrl', 'imageAlt', 'authorUid',
+            'createdAt', 'updatedAt'
+          ])
+          && data.keys().hasAll([
+            'title', 'markdown', 'imageUrl', 'imageAlt', 'authorUid',
+            'createdAt', 'updatedAt'
+          ])
+          && data.title is string
+          && data.title.size() > 0
+          && data.title.size() <= 120
+          && data.markdown is string
+          && data.markdown.size() > 0
+          && data.markdown.size() <= 20000
+          && data.imageUrl is string
+          && data.imageUrl.size() <= 2048
+          && data.imageAlt is string
+          && data.imageAlt.size() <= 200
+          && data.authorUid == request.auth.uid
+          && data.createdAt is timestamp
+          && data.updatedAt == request.time;
+      }
+
+      allow read: if signedIn();
+      allow create: if isDeveloper()
+        && validAnnouncement(request.resource.data)
+        && request.resource.data.createdAt == request.time;
+      allow update: if isDeveloper()
+        && validAnnouncement(request.resource.data)
+        && request.resource.data.createdAt == resource.data.createdAt
+        && request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly(['title', 'markdown', 'imageUrl', 'imageAlt', 'updatedAt']);
+      allow delete: if isDeveloper();
+    }
+
+    match /profiles/{uid} {
+      allow read: if signedIn() && (request.auth.uid == uid || isAdmin());
+      allow create, update: if signedIn()
+        && request.auth.uid == uid
+        && validProfile(request.resource.data);
+      allow delete: if false;
+    }
+
+    match /directory/{uid} {
+      allow read: if signedIn();
+      allow create, update: if signedIn()
+        && request.auth.uid == uid
+        && request.resource.data.keys().hasOnly([
+          'displayName', 'isAdmin', 'updatedAt'
+        ])
+        && request.resource.data.keys().hasAll([
+          'displayName', 'isAdmin', 'updatedAt'
+        ])
+        && request.resource.data.displayName == profileName(uid)
+        && request.resource.data.isAdmin == isAdmin()
+        && request.resource.data.updatedAt == request.time;
+      allow delete: if false;
+    }
+
+    match /schedules/{scheduleId} {
+      allow read: if signedIn();
+      allow create: if isAdmin()
+        && request.resource.data.keys().hasOnly([
+          'route', 'company', 'date', 'time', 'prefix', 'notes',
+          'journeys', 'createdBy', 'createdAt', 'assignedUid', 'assignedName'
+        ])
+        && request.resource.data.keys().hasAll([
+          'route', 'company', 'date', 'time', 'prefix', 'notes',
+          'journeys', 'createdBy', 'createdAt', 'assignedUid', 'assignedName'
+        ])
+        && request.resource.data.createdBy == request.auth.uid
+        && profileName(request.auth.uid) is string
+        && request.resource.data.createdAt == request.time
+        && (
+          (request.resource.data.assignedUid == null
+            && request.resource.data.assignedName == null)
+          || (request.resource.data.assignedUid == request.auth.uid
+            && request.resource.data.assignedName == profileName(request.auth.uid))
+        )
+        && request.resource.data.route is string
+        && request.resource.data.route.size() > 0
+        && request.resource.data.route.size() <= 100
+        && request.resource.data.company is string
+        && request.resource.data.company.size() <= 60
+        && request.resource.data.date is string
+        && request.resource.data.time is string
+        && request.resource.data.prefix is string
+        && request.resource.data.prefix.size() <= 20
+        && request.resource.data.notes is string
+        && request.resource.data.notes.size() <= 300
+        && request.resource.data.journeys is list
+        && request.resource.data.journeys.size() > 0
+        && request.resource.data.journeys.size() <= 30;
+
+      allow update: if isAdmin()
+        || (signedIn()
+          && request.resource.data.diff(resource.data).affectedKeys()
+            .hasOnly(['assignedUid', 'assignedName'])
+          && (
+            (resource.data.assignedUid == null
+              && request.resource.data.assignedUid == request.auth.uid
+              && request.resource.data.assignedName == profileName(request.auth.uid))
+            || (resource.data.assignedUid == request.auth.uid
+              && request.resource.data.assignedUid == null
+              && request.resource.data.assignedName == null)
+          ));
+      allow delete: if isAdmin();
+    }
+
+    match /chats/{driverUid} {
+      function canAccessChat() {
+        return signedIn() && (isAdmin() || request.auth.uid == driverUid);
+      }
+
+      function validConversation(data) {
+        return data.keys().hasOnly([
+            'driverUid', 'driverName', 'lastMessage', 'lastMessageAt'
+          ])
+          && data.keys().hasAll([
+            'driverUid', 'driverName', 'lastMessage', 'lastMessageAt'
+          ])
+          && data.driverUid == driverUid
+          && data.driverName == profileName(driverUid)
+          && data.lastMessage is string
+          && data.lastMessage.size() <= 1000
+          && data.lastMessageAt == request.time;
+      }
+
+      allow read: if canAccessChat();
+      allow create, update: if canAccessChat()
+        && validConversation(request.resource.data);
+      allow delete: if isAdmin();
+
+      match /messages/{messageId} {
+        allow read: if signedIn() && (isAdmin() || request.auth.uid == driverUid);
+        allow create: if signedIn()
+          && (isAdmin() || request.auth.uid == driverUid)
+          && request.resource.data.keys().hasOnly([
+            'senderUid', 'senderName', 'senderRole', 'text', 'createdAt'
+          ])
+          && request.resource.data.keys().hasAll([
+            'senderUid', 'senderName', 'senderRole', 'text', 'createdAt'
+          ])
+          && request.resource.data.senderUid == request.auth.uid
+          && request.resource.data.senderName == profileName(request.auth.uid)
+          && request.resource.data.senderRole == (isAdmin() ? 'admin' : 'driver')
+          && request.resource.data.text is string
+          && request.resource.data.text.size() > 0
+          && request.resource.data.text.size() <= 1000
+          && request.resource.data.createdAt == request.time;
+        allow update, delete: if isAdmin();
+      }
+    }
+
+    match /conversations/{conversationId} {
+      function isParticipant() {
+        return signedIn() && request.auth.uid in resource.data.participants;
+      }
+
+      function validConversation(data) {
+        return data.keys().hasOnly([
+            'participants', 'lastMessage', 'lastMessageAt'
+          ])
+          && data.keys().hasAll([
+            'participants', 'lastMessage', 'lastMessageAt'
+          ])
+          && data.participants is list
+          && data.participants.size() == 2
+          && data.participants[0] != data.participants[1]
+          && request.auth.uid in data.participants
+          && (
+            conversationId == data.participants[0] + '--' + data.participants[1]
+            || conversationId == data.participants[1] + '--' + data.participants[0]
+          )
+          && data.lastMessage is string
+          && data.lastMessage.size() <= 1000
+          && data.lastMessageAt == request.time;
+      }
+
+      allow get: if signedIn()
+        && (!exists(/databases/$(database)/documents/conversations/$(conversationId))
+          || isAdmin()
+          || isParticipant());
+      allow list: if signedIn() && (isAdmin() || isParticipant());
+      allow create: if signedIn() && validConversation(request.resource.data);
+      allow update: if isAdmin()
+          && validConversation(request.resource.data)
+        || isParticipant()
+          && request.resource.data.participants == resource.data.participants
+          && request.resource.data.diff(resource.data).affectedKeys()
+            .hasOnly(['lastMessage', 'lastMessageAt'])
+          && request.resource.data.lastMessage is string
+          && request.resource.data.lastMessage.size() <= 1000
+          && request.resource.data.lastMessageAt == request.time;
+      allow delete: if isAdmin();
+
+      match /messages/{messageId} {
+        function canAccessConversation() {
+          return signedIn()
+            && (isAdmin()
+              || request.auth.uid in get(
+                /databases/$(database)/documents/conversations/$(conversationId)
+              ).data.participants);
+        }
+
+        allow read: if canAccessConversation();
+        allow create: if canAccessConversation()
+          && request.resource.data.keys().hasOnly([
+            'senderUid', 'senderName', 'senderRole', 'text', 'createdAt'
+          ])
+          && request.resource.data.keys().hasAll([
+            'senderUid', 'senderName', 'senderRole', 'text', 'createdAt'
+          ])
+          && request.resource.data.senderUid == request.auth.uid
+          && request.resource.data.senderName == profileName(request.auth.uid)
+          && request.resource.data.senderRole == (isAdmin() ? 'admin' : 'member')
+          && request.resource.data.text is string
+          && request.resource.data.text.size() > 0
+          && request.resource.data.text.size() <= 1000
+          && request.resource.data.createdAt == request.time;
+        allow update, delete: if isAdmin();
+      }
+    }
+  }
+}

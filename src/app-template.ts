@@ -1,0 +1,363 @@
+export function createAppTemplate(prefixEntryCount: string, prefixCompanyCount: number): string {
+  return `
+  <section class="auth-screen" id="auth-screen">
+    <div class="auth-card">
+      <a class="brand auth-brand" href="#" aria-label="Expresso Horizonte">
+        <span class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 32 32" fill="none"><path d="M4 23.5h24M7 20l5-8h8l5 8M14 12V8h5l4 4M10 24a2.5 2.5 0 1 0 0 .1M22 24a2.5 2.5 0 1 0 0 .1" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </span>
+        <span class="brand-name">Expresso <strong>Horizonte</strong><small>GESTÃO DE ESCALAS</small></span>
+      </a>
+      <div id="auth-loading" class="auth-loading" role="status">Conectando com segurança...</div>
+      <div id="auth-content" class="is-hidden">
+        <div id="auth-form-view">
+          <div class="auth-heading"><span class="section-kicker">BEM-VINDO À EQUIPE</span><h1>Acesse sua conta</h1>          <p>Entre para acompanhar escalas e conversar com a equipe.</p></div>
+          <div class="auth-tabs" role="tablist" aria-label="Acesso à conta">
+            <button type="button" class="auth-tab active" id="auth-login-tab" role="tab" aria-selected="true">Entrar</button>
+            <button type="button" class="auth-tab" id="auth-signup-tab" role="tab" aria-selected="false">Criar conta</button>
+          </div>
+          <form id="auth-form" class="auth-form">
+            <div id="signup-fields" class="is-hidden">
+              <label class="form-field"><span class="form-field-label">Seu nome completo <span class="required-mark" aria-hidden="true">*</span></span><input name="displayName" autocomplete="name" maxlength="50" placeholder="Digite seu nome" required></label>
+            </div>
+            <label class="form-field"><span class="form-field-label">E-mail <span class="required-mark" aria-hidden="true">*</span></span><input name="email" type="email" autocomplete="email" placeholder="voce@exemplo.com" required></label>
+            <label class="form-field"><span class="form-field-label">Senha <span class="required-mark" aria-hidden="true">*</span></span><input name="password" type="password" autocomplete="current-password" minlength="6" placeholder="Mínimo de 6 caracteres" required></label>
+            <button type="submit" class="primary-button auth-submit" id="auth-submit">Entrar</button>
+          </form>
+          <button type="button" class="text-button auth-forgot" id="forgot-password">Esqueci minha senha</button>
+          <div class="auth-divider"><span>ou continue com</span></div>
+          <div class="auth-provider-buttons">
+            <button type="button" class="secondary-button" id="google-signin"><span aria-hidden="true">G</span> Google</button>
+            <button type="button" class="secondary-button" id="anonymous-signin">Entrar como visitante</button>
+          </div>
+          <button type="button" class="text-button is-hidden" id="auth-error-signout">Sair da conta atual</button>
+        </div>
+        <div id="profile-setup" class="is-hidden">
+          <div class="auth-heading"><span class="section-kicker">SÓ MAIS UM PASSO</span><h1>Complete seu perfil</h1><p>Informe seu nome para participar das escalas e do chat.</p></div>
+          <form id="profile-form" class="auth-form">
+            <label class="form-field"><span class="form-field-label">Seu nome completo <span class="required-mark" aria-hidden="true">*</span></span><input name="displayName" id="setup-name" autocomplete="name" maxlength="50" placeholder="Digite seu nome" required></label>
+            <button type="submit" class="primary-button auth-submit" id="profile-submit">Salvar perfil</button>
+          </form>
+          <button type="button" class="text-button auth-forgot" id="setup-signout">Sair</button>
+        </div>
+        <p id="auth-error" class="auth-error" role="alert"></p>
+      </div>
+    </div>
+  </section>
+  <div id="app-shell" class="is-hidden">
+  <aside class="sidebar">
+    <a class="brand" href="#" aria-label="Expresso Horizonte, início">
+      <span class="brand-mark" aria-hidden="true">
+        <svg viewBox="0 0 32 32" fill="none"><path d="M4 23.5h24M7 20l5-8h8l5 8M14 12V8h5l4 4M10 24a2.5 2.5 0 1 0 0 .1M22 24a2.5 2.5 0 1 0 0 .1" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      </span>
+      <span class="brand-name">Expresso <strong>Horizonte</strong><small>GESTÃO DE ESCALAS</small></span>
+    </a>
+    <div class="nav-label">MENU PRINCIPAL</div>
+    <nav class="main-nav" id="main-navigation" aria-label="Navegação principal">
+      <button class="nav-link active" data-view="available" type="button">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="16" rx="3"/><path d="M8 2.8v3.4m8-3.4v3.4M3.5 9.5h17M8 13h3m-3 3h7"/></svg>
+        Escalas livres <span class="nav-count" id="available-nav-count">0</span>
+      </button>
+      <button class="nav-link" data-view="mine" type="button">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4.5h14a2 2 0 0 1 2 2v13H3v-13a2 2 0 0 1 2-2Z"/><path d="M8 2.8v3.4m8-3.4v3.4M3 9.5h18m-13 4 2.5 2.5L16 11"/></svg>
+        Minhas escalas <span class="nav-count" id="mine-nav-count">0</span>
+      </button>
+      <button class="nav-link" data-view="transit" type="button">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.8" cy="10.8" r="6.8"/><path d="m16 16 4.5 4.5M8 8.5h5.5M8 11h5.5M8 13.5h3"/></svg>
+        Horários Transcol <span class="nav-count" id="transit-nav-count">—</span>
+      </button>
+      <button class="nav-link" data-view="announcements" type="button">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 14.5 9.5 21 12l-6.5 2.5L12 21l-2.5-6.5L3 12l6.5-2.5L12 3Z"/></svg>
+        Atualizações
+      </button>
+      <button class="nav-link" data-view="chat" type="button">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11.5a7.5 7.5 0 0 1-7.5 7.5H5l1.2-3.1A7.5 7.5 0 1 1 20 11.5Z"/><path d="M8.5 11.5h.01m4 0h.01m4 0h.01"/></svg>
+        Conversas privadas
+      </button>
+      <button class="nav-link is-hidden" id="admin-nav" data-view="admin" type="button">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19.5h16M6 17V9m6 8V5m6 12v-5M4 9l8-4 8 7"/></svg>
+        Painel administrativo
+      </button>
+    </nav>
+    <div class="sidebar-bottom">
+      <button class="theme-toggle" id="theme-toggle" type="button" aria-label="Ativar modo escuro" aria-pressed="false">
+        <svg class="theme-icon-moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20.2 15.4A8.8 8.8 0 0 1 8.6 3.8 8.8 8.8 0 1 0 20.2 15.4Z"/></svg>
+        <svg class="theme-icon-sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.42 1.42m11.3 11.3 1.42 1.42M2 12h2m16 0h2M4.93 19.07l1.42-1.42m11.3-11.3 1.42-1.42"/></svg>
+        <span id="theme-toggle-label">Modo escuro</span>
+      </button>
+      <div class="sidebar-note">
+        <span class="note-icon">✦</span>
+        <p><strong>Uma equipe, um destino.</strong><br>Organização e segurança em cada viagem.</p>
+      </div>
+      <div class="sidebar-footer"><span class="status-dot"></span> Painel da equipe <span class="footer-year">2026</span></div>
+    </div>
+  </aside>
+  <button class="sidebar-backdrop" id="sidebar-backdrop" type="button" aria-label="Fechar menu lateral" tabindex="-1"></button>
+
+  <main class="main">
+    <header class="topbar">
+      <button class="menu-toggle" id="menu-toggle" type="button" aria-label="Abrir menu" aria-controls="main-navigation" aria-expanded="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
+      </button>
+      <div class="breadcrumb"><span>Equipe</span><span class="crumb-separator">/</span><strong id="breadcrumb-current">Escalas livres</strong></div>
+      <div class="account-controls">
+        <div class="user-badge">
+          <span class="driver-avatar" id="driver-avatar"></span>
+          <span class="user-badge-label"><small id="user-role">MOTORISTA</small><strong id="user-name"></strong></span>
+        </div>
+        <button class="signout-button" id="sign-out" type="button">Sair</button>
+      </div>
+    </header>
+
+    <div class="page-content" id="schedule-page">
+      <section class="welcome-row">
+        <div>
+          <div class="eyebrow"><span class="eyebrow-line"></span> CENTRAL DE OPERAÇÕES</div>
+          <h1 id="page-title">Escalas livres<span class="heading-period">.</span></h1>
+          <p class="page-description" id="page-description">Confira as viagens disponíveis e escolha a escala que combina com você.</p>
+        </div>
+        <button class="primary-button" id="add-schedule" type="button">
+          <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 4v12M4 10h12"/></svg>
+          Adicionar escala
+        </button>
+      </section>
+
+      <section class="stats-row" aria-label="Resumo das escalas">
+        <article class="stat-card">
+          <span class="stat-icon icon-amber"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="5" width="16" height="16" rx="3"/><path d="M8 3v4m8-4v4M4 10h16m-11 4h3m-3 3h6"/></svg></span>
+          <div><span class="stat-label">ESCALAS DISPONÍVEIS</span><strong id="available-stat">0</strong></div>
+          <span class="stat-footnote">aguardando motorista</span>
+        </article>
+        <article class="stat-card">
+          <span class="stat-icon icon-green"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h14a2 2 0 0 1 2 2v13H3V6a2 2 0 0 1 2-2Z"/><path d="M8 2v4m8-4v4M3 9h18m-13 5 2.5 2.5L16 12"/></svg></span>
+          <div><span class="stat-label">ESCALAS COM VOCÊ</span><strong id="mine-stat">0</strong></div>
+          <span class="stat-footnote">sua agenda de viagens</span>
+        </article>
+        <article class="stat-card stat-message">
+          <span class="stat-icon icon-blue"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 3.8 7.5 12 12l8.2-4.5L12 3Z"/><path d="m4 12 8 4.5 8-4.5M4 16.5l8 4.5 8-4.5"/></svg></span>
+          <div><span class="stat-label">NOSSO COMPROMISSO</span><strong class="stat-message-text">Segurança em primeiro lugar</strong></div>
+          <span class="stat-footnote">pontualidade em cada trajeto</span>
+        </article>
+      </section>
+
+      <section class="schedule-section">
+        <div class="section-heading">
+          <div>
+            <div class="section-kicker" id="section-kicker">OPORTUNIDADES DA EQUIPE</div>
+            <h2 id="section-title">Escolha sua próxima viagem</h2>
+          </div>
+          <div class="list-tools">
+            <label class="search-box">
+              <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="8.7" cy="8.7" r="5.7"/><path d="m13 13 4 4"/></svg>
+              <input id="schedule-search" type="search" placeholder="Linha, destino ou empresa" aria-label="Buscar linha, destino ou observação">
+            </label>
+            <span class="result-count" id="result-count">0 escalas</span>
+          </div>
+        </div>
+        <div class="filter-toolbar" aria-label="Filtros de escalas">
+          <label class="filter-control"><span>DATA</span><input id="filter-date" type="date" aria-label="Filtrar por data"></label>
+          <label class="filter-control"><span>SAÍDA A PARTIR DE</span><input id="filter-from" type="time" aria-label="Horário inicial"></label>
+          <label class="filter-control"><span>ATÉ</span><input id="filter-to" type="time" aria-label="Horário final"></label>
+          <label class="filter-control"><span>EMPRESA</span><select id="filter-company" aria-label="Filtrar por empresa"><option value="">Todas</option></select></label>
+          <label class="filter-control"><span>PREFIXO</span><input id="filter-prefix" type="search" placeholder="Ex.: 12001" aria-label="Filtrar por prefixo"></label>
+          <button class="clear-filters" id="clear-filters" type="button">Limpar filtros</button>
+        </div>
+        <div id="schedule-list" class="schedule-list"></div>
+      </section>
+
+      <footer class="page-footer"><span>EXPRESSO HORIZONTE</span><span>Conectando destinos com responsabilidade.</span></footer>
+    </div>
+
+    <div class="page-content transit-page is-hidden" id="transit-page">
+      <section class="welcome-row">
+        <div>
+          <div class="eyebrow"><span class="eyebrow-line"></span> MAPA TRANSCOL</div>
+          <h1>Consulta de horários<span class="heading-period">.</span></h1>
+          <p class="page-description">Pesquise viagens por nome da tabela, linha, destino, data e horário de saída.</p>
+        </div>
+        <div class="transit-source-badge"><span class="source-dot"></span> ARQUIVO LOCAL · 627 TABELAS</div>
+      </section>
+
+      <section class="transit-search-panel" aria-label="Filtros de horários Transcol">
+        <div class="transit-filter-grid">
+          <label class="transit-field transit-query-field"><span>NOME, LINHA OU DESTINO</span>
+            <input id="transit-search" type="search" placeholder="Ex.: Praia Sol 19, 501 ou Terminal Itaparica" aria-label="Buscar nome da tabela, número da linha ou destino">
+          </label>
+          <label class="transit-field"><span>DATA DA VIAGEM</span>
+            <input id="transit-date" type="date" aria-label="Data da viagem">
+          </label>
+          <label class="transit-field"><span>TIPO DE DIA</span>
+            <select id="transit-day" aria-label="Tipo de dia">
+              <option value="auto">Automático pela data</option>
+              <option value="weekdays">Dias úteis</option>
+              <option value="saturday">Sábados</option>
+              <option value="sunday">Domingos e feriados</option>
+            </select>
+          </label>
+          <label class="transit-field"><span>SAÍDA A PARTIR DE</span>
+            <input id="transit-from" type="text" inputmode="numeric" placeholder="04:30 ou 24:30" aria-label="Horário inicial de saída">
+          </label>
+          <label class="transit-field"><span>ATÉ</span>
+            <input id="transit-to" type="text" inputmode="numeric" placeholder="08:00 ou 25:00" aria-label="Horário final de saída">
+          </label>
+          <button class="clear-transit-filters" id="clear-transit-filters" type="button">Limpar filtros</button>
+        </div>
+        <p class="transit-calendar-note"><strong>Como funciona a data:</strong> o arquivo organiza horários por dias úteis, sábados e domingos/feriados, não por datas específicas. A data selecionada escolhe o dia da semana correspondente; feriados em dias úteis podem ser selecionados manualmente em “Tipo de dia”. Horários como 24:30 são aceitos.</p>
+        <p class="transit-filter-error is-hidden" id="transit-filter-error" role="alert"></p>
+      </section>
+
+      <div class="transit-results-heading">
+        <div><span class="section-kicker">VIAGENS CADASTRADAS NO MAPA</span><h2>Resultados da pesquisa</h2></div>
+        <span class="transit-result-count" id="transit-result-count"></span>
+      </div>
+      <p class="transit-status" id="transit-status" role="status" aria-live="polite">Os horários serão carregados quando você abrir esta consulta.</p>
+      <div id="transit-results" class="transit-results"></div>
+      <nav id="transit-pagination" class="transit-pagination" aria-label="Paginação dos horários"></nav>
+      <footer class="page-footer"><span>MAPA TRANSCOL</span><span>Os resultados refletem o arquivo de horários fornecido.</span></footer>
+    </div>
+
+    <div class="page-content is-hidden" id="announcements-page">
+      <section class="welcome-row">
+        <div>
+          <div class="eyebrow"><span class="eyebrow-line"></span> NOVIDADES DO PRODUTO</div>
+          <h1>Atualizações<span class="heading-period">.</span></h1>
+          <p class="page-description">Avisos, melhorias e novidades publicados pelo desenvolvedor.</p>
+        </div>
+        <button class="primary-button is-hidden" id="create-announcement" type="button">+ Nova atualização</button>
+      </section>
+      <p class="announcement-status" id="announcements-status" role="status" aria-live="polite">Carregando atualizações...</p>
+      <div class="announcements-list" id="announcements-list"></div>
+      <footer class="page-footer"><span>NOTAS DE ATUALIZAÇÃO</span><span>Informações publicadas pela equipe de desenvolvimento.</span></footer>
+    </div>
+
+    <div class="page-content is-hidden" id="chat-page">
+      <section class="welcome-row">
+        <div>
+          <div class="eyebrow"><span class="eyebrow-line"></span> CONVERSAS DA EQUIPE</div>
+          <h1>Conversas privadas<span class="heading-period">.</span></h1>
+          <p class="page-description">Escolha qualquer pessoa da equipe para conversar em particular.</p>
+        </div>
+      </section>
+      <section class="direct-chat-layout">
+        <aside class="direct-contact-list">
+          <div class="chat-panel-heading"><div><span class="section-kicker">EXPRESSO HORIZONTE</span><h2>Equipe</h2></div></div>
+          <div id="direct-contacts" class="admin-contacts"></div>
+        </aside>
+        <div class="chat-panel direct-chat-panel">
+          <div class="chat-panel-heading"><div><span class="section-kicker">CONVERSA PRIVADA</span><h2 id="driver-chat-title">Escolha uma pessoa</h2><p id="driver-chat-subtitle">As mensagens são visíveis apenas aos participantes.</p></div><span class="chat-private-badge">Privado</span></div>
+          <div class="chat-messages" id="driver-messages" aria-live="polite"></div>
+          <form class="chat-compose" id="driver-chat-form">
+            <label class="sr-only" for="driver-chat-input">Escreva sua mensagem</label>
+            <textarea id="driver-chat-input" name="message" rows="1" maxlength="1000" placeholder="Selecione alguém para conversar..." required disabled></textarea>
+            <button type="submit" class="primary-button" disabled>Enviar</button>
+          </form>
+        </div>
+      </section>
+    </div>
+
+    <div class="page-content is-hidden" id="admin-page">
+      <section class="welcome-row">
+        <div>
+          <div class="eyebrow"><span class="eyebrow-line"></span> ADMINISTRAÇÃO</div>
+          <h1>Painel administrativo<span class="heading-period">.</span></h1>
+          <p class="page-description">Gerencie todas as escalas, veja quem as escolheu e converse com a equipe.</p>
+        </div>
+      </section>
+      <div class="admin-tabs" role="tablist" aria-label="Seções administrativas">
+        <button type="button" class="admin-tab active" id="admin-schedules-tab" role="tab" aria-selected="true">Gerenciar escalas</button>
+        <button type="button" class="admin-tab" id="admin-conversations-tab" role="tab" aria-selected="false">Conversas</button>
+      </div>
+      <section id="admin-schedules-panel" class="admin-schedules-panel" role="tabpanel" aria-labelledby="admin-schedules-tab">
+        <div class="admin-schedules-heading"><div><span class="section-kicker">TODAS AS ESCALAS</span><h2>Escalas da equipe</h2></div><span id="admin-schedule-count" class="transit-result-count"></span></div>
+        <div id="admin-schedule-list" class="admin-schedule-list"></div>
+      </section>
+      <section class="admin-chat-layout is-hidden" id="admin-conversations-panel" role="tabpanel" aria-labelledby="admin-conversations-tab">
+        <aside class="admin-driver-list">
+          <div class="chat-panel-heading"><div><span class="section-kicker">EQUIPE</span><h2>Conversas</h2></div></div>
+          <div id="admin-contacts" class="admin-contacts"></div>
+        </aside>
+        <div class="admin-chat-panel">
+          <div class="chat-panel-heading admin-chat-heading"><div><span class="section-kicker">CONVERSA PRIVADA</span><h2 id="admin-chat-title">Selecione uma pessoa</h2><p id="admin-chat-subtitle">A conversa será exibida aqui.</p></div></div>
+          <div class="chat-messages" id="admin-messages" aria-live="polite"></div>
+          <form class="chat-compose" id="admin-chat-form">
+            <label class="sr-only" for="admin-chat-input">Escreva sua mensagem</label>
+            <textarea id="admin-chat-input" name="message" rows="1" maxlength="1000" placeholder="Selecione uma conversa..." required disabled></textarea>
+            <button type="submit" class="primary-button" disabled>Enviar</button>
+          </form>
+        </div>
+      </section>
+    </div>
+  </main>
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+  <dialog id="announcement-dialog" class="announcement-dialog">
+    <form id="announcement-form">
+      <div class="dialog-heading">
+        <div><span class="section-kicker">NOTAS DE ATUALIZAÇÃO</span><h2 id="announcement-dialog-title">Nova atualização</h2></div>
+        <button type="button" class="icon-button" id="close-announcement-dialog" aria-label="Fechar editor">×</button>
+      </div>
+      <label class="form-field"><span class="form-field-label">Título <span class="required-mark" aria-hidden="true">*</span></span><input id="announcement-title" maxlength="120" required placeholder="Ex.: Novas melhorias no painel"></label>
+      <label class="form-field announcement-markdown-field"><span class="form-field-label">Conteúdo em Markdown <span class="required-mark" aria-hidden="true">*</span></span><textarea id="announcement-markdown" rows="9" maxlength="20000" required placeholder="# O que mudou&#10;&#10;Descreva as novidades. Use **negrito**, listas e links."></textarea></label>
+      <small class="form-hint">Suporta títulos (#), listas (-), **negrito**, *itálico*, código e links HTTPS. HTML não é aceito.</small>
+      <div class="announcement-image-editor">
+        <div class="announcement-image-controls">
+          <label class="form-field"><span class="form-field-label">Imagem opcional (Google Drive)</span><input id="announcement-image" type="file" accept="image/jpeg,image/png,image/webp,image/gif"></label>
+          <label class="form-field"><span class="form-field-label">Descrição da imagem</span><input id="announcement-image-alt" maxlength="200" placeholder="Descreva a imagem para acessibilidade"></label>
+          <input id="announcement-image-url" type="hidden">
+          <button type="button" class="secondary-button" id="remove-announcement-image">Remover imagem</button>
+          <p class="form-hint" id="announcement-image-status">Imagem opcional. Até 6 MB; JPG, PNG, WebP ou GIF.</p>
+        </div>
+        <div class="announcement-image-preview">
+          <img id="announcement-image-preview" alt="" hidden>
+          <span id="announcement-image-empty">Prévia da imagem</span>
+        </div>
+      </div>
+      <section class="announcement-preview-section">
+        <span class="form-section-title">Prévia do conteúdo</span>
+        <div class="announcement-preview announcement-markdown" id="announcement-preview"></div>
+      </section>
+      <div class="dialog-actions">
+        <button type="button" class="secondary-button" id="cancel-announcement">Cancelar</button>
+        <button type="submit" class="primary-button" id="announcement-submit">Publicar atualização</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="schedule-dialog" class="schedule-dialog">
+    <form id="schedule-form">
+      <div class="dialog-heading">
+        <div><span class="section-kicker" id="schedule-dialog-kicker">NOVA OPORTUNIDADE</span><h2 id="schedule-dialog-title">Adicionar escala livre</h2></div>
+        <button type="button" class="icon-button" id="close-dialog" aria-label="Fechar formulário">×</button>
+      </div>
+      <p class="dialog-description" id="schedule-dialog-description">Preencha os dados da viagem para que outro motorista possa escolhê-la.</p>
+      <div class="form-grid">
+        <label class="form-field field-wide"><span class="form-field-label">Linha ou destino <span class="required-mark" aria-hidden="true">*</span></span><input name="route" placeholder="Ex.: 506 — Terminal Itacibá" required maxlength="100"></label>
+        <label class="form-field"><span class="form-field-label">Data da viagem <span class="required-mark" aria-hidden="true">*</span></span><input name="date" type="date" required></label>
+        <label class="form-field"><span class="form-field-label">Empresa</span><input id="schedule-company" name="company" placeholder="Ex.: Serramar" maxlength="60"></label>
+        <label class="form-field field-wide"><span class="form-field-label">Carro / prefixo</span>
+          <div class="prefix-picker">
+            <input id="prefix-input" name="prefix" role="combobox" aria-autocomplete="list" aria-controls="prefix-results" aria-expanded="false" aria-label="Pesquisar ou selecionar carro / prefixo" placeholder="Pesquise por empresa ou prefixo" maxlength="20" autocomplete="off">
+            <button type="button" class="prefix-toggle" id="prefix-toggle" aria-label="Mostrar prefixos" aria-expanded="false">⌄</button>
+            <div id="prefix-options" class="prefix-options" hidden></div>
+          </div>
+          <small class="form-hint">${prefixEntryCount} itens em ${prefixCompanyCount} categorias. Busque empresa ou número; selecionar preenche a empresa. Também pode digitar outro prefixo.</small>
+        </label>
+        <div class="journey-editor field-wide">
+          <div class="journey-editor-heading">
+            <div><span class="form-section-title">Viagens e atividades <b>*</b></span><p>Adicione todos os horários desta escala, incluindo intervalo e recolhe.</p></div>
+            <button type="button" class="add-journey-button" id="add-journey">+ Adicionar etapa</button>
+          </div>
+          <div id="journey-fields" class="journey-fields"></div>
+        </div>
+        <label class="form-field field-wide"><span class="form-field-label">Observações</span><textarea name="notes" rows="3" placeholder="Ponto de encontro, orientações ou detalhes adicionais" maxlength="300"></textarea></label>
+      </div>
+      <div class="dialog-actions">
+        <button type="button" class="secondary-button" id="cancel-dialog">Cancelar</button>
+        <button type="submit" class="primary-button" id="schedule-submit-button">Publicar escala <span aria-hidden="true">→</span></button>
+      </div>
+    </form>
+  </dialog>
+
+  </div>
+`
+}

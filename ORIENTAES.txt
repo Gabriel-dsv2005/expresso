@@ -1,0 +1,41 @@
+ORIENTAÇÕES
+
+Motoristas:
+Breno 
+Jhonatan
+Arthur
+Wendreo 
+Rhuan
+Silas
+
+
+Horários:
+
+Breno: 19h as 00h
+Jhonatan - 09h as 13h
+Arthur: 18h - 00h
+Wendreo: 13h - 20h
+Rhuan - 14h - 20h
+
+Empresas:
+
+Breno: Santa Zita e Nova Transportes 
+
+Jhonatan: Serramar e Santa Zita
+
+Arthur: Serramar,Serrana,Nova Transportes, Unimar e as Vezes Satélite 
+
+Silas: Qualquer Empresa
+
+Rhuan: Qualquer Empresa
+
+Wendreo: Serrana 
+
+Dias disponíveis:
+
+Breno: Todos os dias
+Jhonatan: Sábado e Domingo
+Arthur: Terça,Quarta,Sábado e Domingo 
+Wendreo: Sábado e Domingo
+Silas: Sábado e Domingo
+Rhuan: Sexta e Sabado
