@@ -62,6 +62,10 @@ export function createAppTemplate(prefixEntryCount: string, prefixCompanyCount: 
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4.5h14a2 2 0 0 1 2 2v13H3v-13a2 2 0 0 1 2-2Z"/><path d="M8 2.8v3.4m8-3.4v3.4M3 9.5h18m-13 4 2.5 2.5L16 11"/></svg>
         Minhas escalas <span class="nav-count" id="mine-nav-count">0</span>
       </button>
+      <button class="nav-link" data-view="completed" type="button">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 12.5 11.2 14.7 15.5 9.8"/><circle cx="12" cy="12" r="9"/></svg>
+        Escalas concluídas <span class="nav-count" id="completed-nav-count">0</span>
+      </button>
       <button class="nav-link" data-view="transit" type="button">
         <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.8" cy="10.8" r="6.8"/><path d="m16 16 4.5 4.5M8 8.5h5.5M8 11h5.5M8 13.5h3"/></svg>
         Horários Transcol <span class="nav-count" id="transit-nav-count">—</span>
@@ -255,6 +259,19 @@ export function createAppTemplate(prefixEntryCount: string, prefixCompanyCount: 
       </section>
     </div>
 
+    <div class="page-content is-hidden" id="completed-page">
+      <section class="welcome-row">
+        <div>
+          <div class="eyebrow"><span class="eyebrow-line"></span> HISTÓRICO DE VIAGENS</div>
+          <h1>Escalas concluídas<span class="heading-period">.</span></h1>
+          <p class="page-description" id="completed-page-description">Viagens finalizadas com relatório completo e avaliação operacional.</p>
+        </div>
+        <span class="transit-result-count" id="completed-page-count">0 viagens</span>
+      </section>
+      <div id="completed-list" class="completed-list"></div>
+      <footer class="page-footer"><span>EXPRESSO HORIZONTE</span><span>Registro operacional das viagens finalizadas.</span></footer>
+    </div>
+
     <div class="page-content is-hidden" id="admin-page">
       <section class="welcome-row">
         <div>
@@ -268,7 +285,12 @@ export function createAppTemplate(prefixEntryCount: string, prefixCompanyCount: 
         <button type="button" class="admin-tab" id="admin-conversations-tab" role="tab" aria-selected="false">Conversas</button>
       </div>
       <section id="admin-schedules-panel" class="admin-schedules-panel" role="tabpanel" aria-labelledby="admin-schedules-tab">
-        <div class="admin-schedules-heading"><div><span class="section-kicker">TODAS AS ESCALAS</span><h2>Escalas da equipe</h2></div><span id="admin-schedule-count" class="transit-result-count"></span></div>
+        <div class="admin-schedule-subtabs" role="tablist" aria-label="Separar escalas por status">
+          <button type="button" class="admin-subtab active" id="admin-filter-in-use" role="tab" aria-selected="true">Em uso <span id="admin-in-use-count">0</span></button>
+          <button type="button" class="admin-subtab" id="admin-filter-free" role="tab" aria-selected="false">Escalas livres <span id="admin-free-count">0</span></button>
+          <button type="button" class="admin-subtab" id="admin-filter-completed" role="tab" aria-selected="false">Escalas concluídas <span id="admin-completed-count">0</span></button>
+        </div>
+        <div class="admin-schedules-heading"><div><span class="section-kicker" id="admin-schedules-kicker">ESCALAS EM ANDAMENTO</span><h2 id="admin-schedules-title">Escalas em uso pela equipe</h2></div><span id="admin-schedule-count" class="transit-result-count"></span></div>
         <div id="admin-schedule-list" class="admin-schedule-list"></div>
       </section>
       <section class="admin-chat-layout is-hidden" id="admin-conversations-panel" role="tabpanel" aria-labelledby="admin-conversations-tab">
@@ -354,6 +376,121 @@ export function createAppTemplate(prefixEntryCount: string, prefixCompanyCount: 
       <div class="dialog-actions">
         <button type="button" class="secondary-button" id="cancel-dialog">Cancelar</button>
         <button type="submit" class="primary-button" id="schedule-submit-button">Publicar escala <span aria-hidden="true">→</span></button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="checkin-dialog" class="schedule-dialog checkin-dialog">
+    <form id="checkin-form">
+      <div class="dialog-heading">
+        <div><span class="section-kicker">PONTO DA VIAGEM · OPCIONAL</span><h2 id="checkin-dialog-title">Registrar saída</h2></div>
+        <button type="button" class="icon-button" id="close-checkin-dialog" aria-label="Fechar ponto">×</button>
+      </div>
+      <p class="dialog-description" id="checkin-dialog-subtitle"></p>
+      <div class="checkin-scheduled-banner">
+        <span>HORÁRIO PREVISTO</span>
+        <strong id="checkin-scheduled-time"></strong>
+      </div>
+      <label class="form-field">
+        <span class="form-field-label">Horário que você saiu <span class="required-mark" aria-hidden="true">*</span></span>
+        <input id="checkin-actual-time" name="actualTime" type="time" required>
+      </label>
+      <div id="checkin-status-preview" class="checkin-status-preview" role="status" aria-live="polite"></div>
+      <label class="form-field" id="checkin-justification-field">
+        <span class="form-field-label" id="checkin-justification-label">Justificativa do atraso <span class="required-mark" aria-hidden="true">*</span></span>
+        <textarea id="checkin-justification" name="justification" rows="3" maxlength="300" placeholder="Informe o motivo do atraso (ex.: trânsito, aguardando passageiro, atraso na linha)..."></textarea>
+      </label>
+      <div class="dialog-actions checkin-dialog-actions">
+        <button type="button" class="admin-delete-button is-hidden" id="checkin-remove-button">Limpar registro</button>
+        <div class="checkin-dialog-right-actions">
+          <button type="button" class="secondary-button" id="cancel-checkin-dialog">Cancelar</button>
+          <button type="submit" class="primary-button" id="checkin-submit-button">Salvar ponto <span aria-hidden="true">→</span></button>
+        </div>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="report-dialog" class="schedule-dialog report-dialog">
+    <form id="report-form" class="report-dialog-body">
+      <div class="dialog-heading">
+        <div><span class="section-kicker">RELATÓRIO COMPLETO DA VIAGEM</span><h2 id="report-dialog-title">Resumo da escala</h2></div>
+        <button type="button" class="icon-button" id="close-report-dialog" aria-label="Fechar relatório">×</button>
+      </div>
+      <p class="dialog-description" id="report-dialog-subtitle"></p>
+      <div id="report-dialog-summary" class="report-summary-grid"></div>
+      <div id="report-dialog-stages" class="report-stage-list"></div>
+
+      <section class="report-questionnaire" id="report-questionnaire">
+        <span class="section-kicker">AVALIAÇÃO DA VIAGEM E SEGURANÇA</span>
+
+        <div class="report-question-card">
+          <div class="report-question-head">
+            <label>O carro apresenta problemas? <small>(Inclui todos os tipos)</small></label>
+            <div class="yesno-toggle" role="radiogroup" aria-label="O carro apresenta problemas?">
+              <label class="yesno-option"><input type="radio" name="vehicleProblems" value="nao" checked><span>Não</span></label>
+              <label class="yesno-option"><input type="radio" name="vehicleProblems" value="sim"><span>Sim</span></label>
+            </div>
+          </div>
+          <label class="form-field is-hidden" id="report-vehicle-details-field">
+            <span class="form-field-label">Descreva os problemas do carro <span class="required-mark" aria-hidden="true">*</span></span>
+            <textarea id="report-vehicle-details" name="vehicleProblemsDetails" rows="2" maxlength="300" placeholder="Ex.: freio, iluminação, ar-condicionado, portas, painel..."></textarea>
+          </label>
+        </div>
+
+        <div class="report-question-card">
+          <div class="report-question-head">
+            <label>Problema na linha? <small>(Buracos e etc.)</small></label>
+            <div class="yesno-toggle" role="radiogroup" aria-label="Problema na linha?">
+              <label class="yesno-option"><input type="radio" name="routeProblems" value="nao" checked><span>Não</span></label>
+              <label class="yesno-option"><input type="radio" name="routeProblems" value="sim"><span>Sim</span></label>
+            </div>
+          </div>
+          <label class="form-field is-hidden" id="report-route-details-field">
+            <span class="form-field-label">Descreva o problema na linha <span class="required-mark" aria-hidden="true">*</span></span>
+            <textarea id="report-route-details" name="routeProblemsDetails" rows="2" maxlength="300" placeholder="Ex.: buracos na via, desvio, obra, falta de sinalização..."></textarea>
+          </label>
+        </div>
+
+        <div class="report-question-card">
+          <div class="report-question-head">
+            <label>Houve atrasos? <small>(Justifique-se)</small></label>
+            <div class="yesno-toggle" role="radiogroup" aria-label="Houve atrasos?">
+              <label class="yesno-option"><input type="radio" name="hadDelays" value="nao" checked><span>Não</span></label>
+              <label class="yesno-option"><input type="radio" name="hadDelays" value="sim"><span>Sim</span></label>
+            </div>
+          </div>
+          <label class="form-field is-hidden" id="report-delays-details-field">
+            <span class="form-field-label">Justificativa dos atrasos <span class="required-mark" aria-hidden="true">*</span></span>
+            <textarea id="report-delays-details" name="delaysJustification" rows="2" maxlength="300" placeholder="Explique o motivo dos atrasos registrados na viagem..."></textarea>
+          </label>
+        </div>
+
+        <div class="report-question-card report-safety-card">
+          <div class="report-question-head">
+            <label>Pergunta de segurança: há risco ou problema que impeça continuar? <small>(Se sim, não continuar com novo relatório)</small></label>
+            <div class="yesno-toggle" role="radiogroup" aria-label="Pergunta de segurança">
+              <label class="yesno-option"><input type="radio" name="safetyIssue" value="nao" checked><span>Não</span></label>
+              <label class="yesno-option"><input type="radio" name="safetyIssue" value="sim"><span>Sim</span></label>
+            </div>
+          </div>
+          <div class="report-safety-warning is-hidden" id="report-safety-warning">
+            <strong>Atenção de segurança:</strong> ao marcar <strong>Sim</strong>, não será permitido continuar com novo relatório. Finalize a viagem para notificar a administração.
+          </div>
+          <label class="form-field is-hidden" id="report-safety-details-field">
+            <span class="form-field-label">Se sim, por quê? Descreva o motivo de segurança <span class="required-mark" aria-hidden="true">*</span></span>
+            <textarea id="report-safety-details" name="safetyReason" rows="2" maxlength="300" placeholder="Explique o motivo de segurança para não continuar..."></textarea>
+          </label>
+        </div>
+      </section>
+
+      <div id="report-dialog-history" class="report-history-section is-hidden"></div>
+      <div class="dialog-actions report-dialog-actions">
+        <button type="button" class="secondary-button" id="copy-report-button">Copiar relatório</button>
+        <div class="checkin-dialog-right-actions">
+          <button type="button" class="secondary-button" id="report-new-button">Novo relatório</button>
+          <button type="button" class="secondary-button" id="done-report-dialog">Fechar</button>
+          <button type="submit" class="primary-button" id="finalize-trip-button">Finalizar viagem <span aria-hidden="true">→</span></button>
+        </div>
       </div>
     </form>
   </dialog>

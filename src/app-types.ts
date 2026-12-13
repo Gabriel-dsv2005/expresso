@@ -8,6 +8,53 @@ export type UserProfile = {
   isAdmin: boolean
 }
 
+export type CheckInStatus = 'pontual' | 'adiantado' | 'atrasado'
+
+export type JourneyCheckIn = {
+  actualTime: string
+  status: CheckInStatus
+  diffMinutes: number
+  justification: string
+  recordedAt: string
+}
+
+export type CompletedTripReport = {
+  id: string
+  completedAt: string
+  driverName: string
+  checkIns: Record<string, JourneyCheckIn>
+}
+
+export type YesNoAnswer = 'sim' | 'nao'
+
+export type TripReportAnswers = {
+  vehicleProblems: YesNoAnswer
+  vehicleProblemsDetails: string
+  routeProblems: YesNoAnswer
+  routeProblemsDetails: string
+  hadDelays: YesNoAnswer
+  delaysJustification: string
+  safetyIssue: YesNoAnswer
+  safetyReason: string
+}
+
+export type CompletedTrip = {
+  id: string
+  scheduleId: string
+  route: string
+  company: string
+  date: string
+  time: string
+  prefix: string
+  notes: string
+  journeys: Journey[]
+  driverUid: string
+  driverName: string
+  checkIns: Record<string, JourneyCheckIn>
+  report: TripReportAnswers
+  completedAt: Timestamp | null
+}
+
 export type Schedule = {
   id: string
   route: string
@@ -20,6 +67,9 @@ export type Schedule = {
   assignedUid: string | null
   assignedName: string | null
   createdBy: string
+  status: 'open' | 'completed'
+  checkIns: Record<string, JourneyCheckIn>
+  completedReports: CompletedTripReport[]
 }
 
 export type Journey = {

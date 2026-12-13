@@ -1,11 +1,22 @@
 import './style.css'
 import { initializeAnnouncements } from './announcements'
 import { createAppTemplate } from './app-template'
-import type { ChatMessage, ConversationSummary, Journey, Schedule, UserProfile } from './app-types'
+import type {
+  ChatMessage,
+  CheckInStatus,
+  CompletedTrip,
+  ConversationSummary,
+  Journey,
+  JourneyCheckIn,
+  Schedule,
+  TripReportAnswers,
+  UserProfile,
+  YesNoAnswer,
+} from './app-types'
 import { enableEnterToSend } from './chat-input'
 import { formatDate, formatDatePart } from './date-format'
 import { firebaseErrorMessage } from './firebase-errors'
-import { getProfile, getSchedule } from './firestore-mappers'
+import { getCompletedTrip, getProfile, getSchedule } from './firestore-mappers'
 import { escapeHtml } from './html'
 import { initializeThemeToggle } from './theme'
 import { startUpdatePrompt } from './update-prompt'
@@ -15,33 +26,32 @@ import { normalizeSearch } from './search'
 import { DEVELOPER_UID } from './roles'
 import {
   GoogleAuthProvider,
+  addDoc,
+  collection,
   createUserWithEmailAndPassword,
+  deleteDoc,
+  doc,
+  firebaseAuth,
+  firestore,
+  getDoc,
+  limit,
   onAuthStateChanged,
+  onSnapshot,
+  orderBy,
+  query,
   sendPasswordResetEmail,
+  serverTimestamp,
+  setDoc,
   signInAnonymously,
   signInWithEmailAndPassword,
   signInWithPopup,
   signOut,
-  updateProfile,
-  type User,
-} from 'firebase/auth'
-import {
-  addDoc,
-  collection,
-  deleteDoc,
-  doc,
-  getDoc,
-  limit,
-  onSnapshot,
-  orderBy,
-  query,
-  serverTimestamp,
-  setDoc,
   updateDoc,
+  updateProfile,
   where,
   writeBatch,
-} from 'firebase/firestore'
-import { firebaseAuth, firestore } from './firebase'
+  type User,
+} from './firebase'
 
 const schedulesKey = 'expresso-horizonte-escalas'
 const accountsKey = 'expresso-horizonte-contas'
@@ -57,8 +67,10 @@ let isAdmin = false
 let isDeveloper = false
 let toastTimer: number | undefined
 let schedules: Schedule[] = []
-let activeView: 'available' | 'mine' | 'transit' | 'announcements' | 'chat' | 'admin' = 'available'
+let completedTrips: CompletedTrip[] = []
+let activeView: 'available' | 'mine' | 'completed' | 'transit' | 'announcements' | 'chat' | 'admin' = 'available'
 let activeAdminPanel: 'schedules' | 'conversations' = 'schedules'
+let activeAdminScheduleTab: 'in-use' | 'free' | 'completed' = 'in-use'
 let authMode: 'login' | 'signup' = 'login'
 let setupUser: User | null = null
 let registrationInProgress = false
@@ -67,6 +79,9 @@ let authRevision = 0
 let sessionReady = false
 let selectedChatUid: string | null = null
 let editingScheduleId: string | null = null
+let activeCheckInTarget: { scheduleId: string; index: number } | null = null
+let activeReportScheduleId: string | null = null
+let activeReportCanStartNew = false
 let chatMessages: ChatMessage[] = []
 let legacyChatMessages: ChatMessage[] = []
 let teamProfiles: UserProfile[] = []
@@ -74,6 +89,7 @@ let conversations = new Map<string, ConversationSummary>()
 let directoryReady = false
 let conversationsReady = false
 let unsubscribeSchedules: (() => void) | null = null
+let unsubscribeCompletedTrips: (() => void) | null = null
 let unsubscribeMessages: (() => void) | null = null
 let unsubscribeLegacyMessages: (() => void) | null = null
 let unsubscribeDirectory: (() => void) | null = null
@@ -90,6 +106,8 @@ const transitSearch = initializeTransitSearch()
 
 const scheduleList = document.querySelector<HTMLDivElement>('#schedule-list')!
 const dialog = document.querySelector<HTMLDialogElement>('#schedule-dialog')!
+const checkInDialog = document.querySelector<HTMLDialogElement>('#checkin-dialog')!
+const reportDialog = document.querySelector<HTMLDialogElement>('#report-dialog')!
 const toast = document.querySelector<HTMLDivElement>('#toast')!
 const searchInput = document.querySelector<HTMLInputElement>('#schedule-search')!
 const journeyFields = document.querySelector<HTMLDivElement>('#journey-fields')!
@@ -127,7 +145,7 @@ function renderPrefixOptions() {
     { value: 'all', label: 'Todas', count: prefixEntries.length },
     ...prefixCompanies.map((company) => ({
       value: company,
-      label: company === 'GERAL' ? 'Geral' : company,
+      label: company,
       count: prefixEntries.filter((entry) => entry.company === company).length,
     })),
   ].map((tab) => `
@@ -139,7 +157,7 @@ function renderPrefixOptions() {
   const options = visiblePrefixMatches.map((prefix, index) => `
     <button type="button" class="prefix-option" id="prefix-option-${index}" role="option"
       aria-selected="false" data-prefix-option="${index}">
-      <strong>${escapeHtml(prefix.prefix)}</strong><span>${escapeHtml(prefix.company === 'GERAL' ? 'Prefixos gerais' : prefix.company)}</span>
+      <strong>${escapeHtml(prefix.prefix)}</strong><span>${escapeHtml(prefix.company)}</span>
     </button>
   `).join('')
   const results = matches.length === 0
@@ -173,7 +191,7 @@ function selectPrefix(index: number) {
   const entry = visiblePrefixMatches[index]
   if (!entry) return
   prefixInput.value = entry.prefix
-  document.querySelector<HTMLInputElement>('#schedule-company')!.value = entry.company === 'GERAL' ? '' : entry.company
+  document.querySelector<HTMLInputElement>('#schedule-company')!.value = entry.company
   setPrefixPickerOpen(false)
 }
 
@@ -228,11 +246,13 @@ function showAuthContent(view: 'form' | 'profile' | 'loading') {
 
 function clearCloudListeners() {
   unsubscribeSchedules?.()
+  unsubscribeCompletedTrips?.()
   unsubscribeMessages?.()
   unsubscribeLegacyMessages?.()
   unsubscribeDirectory?.()
   unsubscribeConversations?.()
   unsubscribeSchedules = null
+  unsubscribeCompletedTrips = null
   unsubscribeMessages = null
   unsubscribeLegacyMessages = null
   unsubscribeDirectory = null
@@ -247,6 +267,24 @@ function listenSchedules() {
   }, (error) => {
     console.error('Não foi possível sincronizar as escalas.', error)
     showToast(`Erro ao carregar escalas: ${firebaseErrorMessage(error)}`)
+  })
+}
+
+function listenCompletedTrips() {
+  if (!currentUser) return
+  unsubscribeCompletedTrips?.()
+  const completedQuery = isAdmin
+    ? query(collection(firestore, 'completedTrips'), orderBy('completedAt', 'desc'), limit(100))
+    : query(collection(firestore, 'completedTrips'), where('driverUid', '==', currentUser.uid))
+  unsubscribeCompletedTrips = onSnapshot(completedQuery, (snapshot) => {
+    completedTrips = snapshot.docs
+      .map(getCompletedTrip)
+      .sort((left, right) => (right.completedAt?.toMillis() ?? 0) - (left.completedAt?.toMillis() ?? 0))
+      .slice(0, 100)
+    render()
+  }, (error) => {
+    console.error('Não foi possível carregar as escalas concluídas.', error)
+    showToast(`Erro ao carregar escalas concluídas: ${firebaseErrorMessage(error)}`)
   })
 }
 
@@ -427,30 +465,314 @@ function renderDirectContacts(listId: string) {
   }).join('')
 }
 
+function parseClockMinutes(time: string): number | null {
+  const match = /^(\d{1,2}):(\d{2})$/.exec(time.trim())
+  if (!match) return null
+  const hours = Number(match[1])
+  const minutes = Number(match[2])
+  if (hours < 0 || hours > 29 || minutes < 0 || minutes > 59) return null
+  return hours * 60 + minutes
+}
+
+function evaluatePunctuality(scheduledTime: string, actualTime: string): { status: CheckInStatus; diffMinutes: number } {
+  const scheduled = parseClockMinutes(scheduledTime)
+  const actual = parseClockMinutes(actualTime)
+  if (scheduled === null || actual === null) return { status: 'pontual', diffMinutes: 0 }
+  const diffMinutes = actual - scheduled
+  if (diffMinutes === 0) return { status: 'pontual', diffMinutes: 0 }
+  if (diffMinutes < 0) return { status: 'adiantado', diffMinutes }
+  return { status: 'atrasado', diffMinutes }
+}
+
+function formatPunctualityLabel(status: CheckInStatus, diffMinutes: number): string {
+  if (status === 'pontual') return 'Pontual'
+  if (status === 'adiantado') return `Adiantado (${Math.abs(diffMinutes)} min)`
+  return `Atrasado (+${diffMinutes} min)`
+}
+
+function currentLocalTimeInput(): string {
+  const now = new Date()
+  return `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`
+}
+
+function renderCompletedTripCard(trip: CompletedTrip, options: { showDriver: boolean; canDelete: boolean }): string {
+  const entries = trip.journeys.map((journey, index) => ({
+    journey,
+    checkIn: trip.checkIns[String(index)] ?? null,
+  }))
+  const recordedCount = entries.filter((item) => item.checkIn !== null).length
+  const pontualCount = entries.filter((item) => item.checkIn?.status === 'pontual').length
+  const adiantadoCount = entries.filter((item) => item.checkIn?.status === 'adiantado').length
+  const atrasadoCount = entries.filter((item) => item.checkIn?.status === 'atrasado').length
+  const completedWhen = trip.completedAt
+    ? new Intl.DateTimeFormat('pt-BR', { dateStyle: 'short', timeStyle: 'short' }).format(trip.completedAt.toDate())
+    : 'Finalizada'
+
+  const answerCard = (title: string, answer: YesNoAnswer, detail: string, isSafety = false) => {
+    const isYes = answer === 'sim'
+    return `
+      <div class="completed-answer-item ${isYes ? (isSafety ? 'is-safety-yes' : 'is-yes') : 'is-no'}">
+        <div class="completed-answer-head">
+          <span>${escapeHtml(title)}</span>
+          <strong class="completed-answer-pill ${isYes ? (isSafety ? 'safety' : 'yes') : 'no'}">${isYes ? 'Sim' : 'Não'}</strong>
+        </div>
+        ${isYes && detail ? `<p class="completed-answer-detail">${escapeHtml(detail)}</p>` : ''}
+      </div>`
+  }
+
+  const stagesHtml = entries.map(({ journey, checkIn }) => {
+    if (!checkIn) {
+      return `
+        <div class="admin-journey-row pending">
+          <div class="admin-journey-place"><time>${escapeHtml(journey.time)}</time><span>${escapeHtml(journey.note)}</span></div>
+          <span class="checkin-badge pending">Não registrado</span>
+        </div>`
+    }
+    return `
+      <div class="admin-journey-row recorded">
+        <div class="admin-journey-place"><time>${escapeHtml(journey.time)}</time><span>${escapeHtml(journey.note)}</span></div>
+        <div class="admin-journey-result">
+          <span class="checkin-badge ${escapeHtml(checkIn.status)}">Saiu ${escapeHtml(checkIn.actualTime)} · ${escapeHtml(formatPunctualityLabel(checkIn.status, checkIn.diffMinutes))}</span>
+          ${checkIn.justification ? `<p class="admin-journey-justification"><strong>Justificativa:</strong> ${escapeHtml(checkIn.justification)}</p>` : ''}
+        </div>
+      </div>`
+  }).join('')
+
+  return `
+    <article class="completed-trip-card ${trip.report.safetyIssue === 'sim' ? 'has-safety-alert' : ''}">
+      <div class="completed-trip-header">
+        <div class="completed-trip-title">
+          <span class="section-kicker">${escapeHtml(trip.date ? formatDate(trip.date) : 'Sem data')} · ${escapeHtml(trip.company || 'Expresso Horizonte')}</span>
+          <h3>${escapeHtml(trip.route)}</h3>
+          <p class="completed-trip-meta">
+            ${trip.prefix ? `Carro ${escapeHtml(trip.prefix)} · ` : ''}${trip.journeys.length} ${trip.journeys.length === 1 ? 'etapa' : 'etapas'} · Finalizada em ${escapeHtml(completedWhen)}
+          </p>
+          <div class="admin-usage-badges">
+            ${options.showDriver ? `<span class="admin-assignment assigned">Motorista: ${escapeHtml(trip.driverName)}</span>` : ''}
+            <span class="checkin-badge pontual">Concluída (${recordedCount}/${trip.journeys.length})</span>
+            ${pontualCount > 0 ? `<span class="checkin-badge pontual">${pontualCount} pontual</span>` : ''}
+            ${adiantadoCount > 0 ? `<span class="checkin-badge adiantado">${adiantadoCount} adiantado</span>` : ''}
+            ${atrasadoCount > 0 ? `<span class="checkin-badge atrasado">${atrasadoCount} atrasado</span>` : ''}
+            ${trip.report.safetyIssue === 'sim' ? '<span class="safety-alert-badge">Alerta de segurança · Não continuar</span>' : ''}
+          </div>
+        </div>
+        ${options.canDelete ? `
+          <div class="admin-schedule-actions">
+            <button type="button" class="admin-delete-button" data-delete-completed-trip="${escapeHtml(trip.id)}">Excluir</button>
+          </div>` : ''}
+      </div>
+
+      ${trip.report.safetyIssue === 'sim' ? `
+        <div class="report-safety-warning">
+          <strong>Bloqueio de segurança registrado:</strong> ${escapeHtml(trip.report.safetyReason || 'Motorista indicou que não era seguro continuar com novo relatório.')}
+        </div>` : ''}
+
+      <div class="completed-answers-grid">
+        ${answerCard('O carro apresenta problemas?', trip.report.vehicleProblems, trip.report.vehicleProblemsDetails)}
+        ${answerCard('Problema na linha?', trip.report.routeProblems, trip.report.routeProblemsDetails)}
+        ${answerCard('Houve atrasos?', trip.report.hadDelays, trip.report.delaysJustification)}
+        ${answerCard('Risco / impedimento de segurança?', trip.report.safetyIssue, trip.report.safetyReason, true)}
+      </div>
+
+      <div class="admin-journey-tracking">
+        ${stagesHtml}
+      </div>
+    </article>`
+}
+
+function renderCompletedTripsView() {
+  const list = document.querySelector<HTMLDivElement>('#completed-list')
+  const description = document.querySelector<HTMLElement>('#completed-page-description')
+  const countEl = document.querySelector<HTMLElement>('#completed-page-count')
+  if (!list) return
+
+  if (description) {
+    description.textContent = isAdmin
+      ? 'Acompanhe todas as viagens finalizadas pela equipe com relatórios completos e alertas de segurança.'
+      : 'Suas viagens finalizadas com relatório completo e avaliação operacional.'
+  }
+  if (countEl) {
+    countEl.textContent = `${completedTrips.length} ${completedTrips.length === 1 ? 'viagem' : 'viagens'}`
+  }
+
+  if (completedTrips.length === 0) {
+    list.innerHTML = `
+      <div class="empty-state">
+        <span class="empty-icon">✓</span>
+        <h3>Nenhuma escala concluída ainda</h3>
+        <p>${isAdmin
+          ? 'Quando os motoristas preencherem o relatório completo e finalizarem uma viagem, os registros aparecerão aqui.'
+          : 'Ao concluir todas as etapas da sua escala, clique em “Relatório completo” e depois em “Finalizar viagem”.'}</p>
+      </div>`
+    return
+  }
+
+  list.innerHTML = completedTrips
+    .map((trip) => renderCompletedTripCard(trip, { showDriver: true, canDelete: isAdmin }))
+    .join('')
+}
+
 function renderAdminSchedules() {
   const list = document.querySelector<HTMLDivElement>('#admin-schedule-list')
   if (!list) return
-  const orderedSchedules = [...schedules].sort((left, right) =>
+  const sortSchedules = (items: Schedule[]) => [...items].sort((left, right) =>
     left.date.localeCompare(right.date) || left.time.localeCompare(right.time) || left.route.localeCompare(right.route, 'pt-BR'),
   )
-  if (orderedSchedules.length === 0) {
-    list.innerHTML = '<div class="empty-state"><span class="empty-icon">↗</span><h3>Nenhuma escala cadastrada</h3><p>As escalas da equipe aparecerão aqui para gerenciamento.</p></div>'
+  const inUseSchedules = sortSchedules(schedules.filter((schedule) => Boolean(schedule.assignedUid) && schedule.status !== 'completed'))
+  const freeSchedules = sortSchedules(schedules.filter((schedule) => !schedule.assignedUid && schedule.status !== 'completed'))
+
+  const inUseButton = document.querySelector<HTMLButtonElement>('#admin-filter-in-use')
+  const freeButton = document.querySelector<HTMLButtonElement>('#admin-filter-free')
+  const completedButton = document.querySelector<HTMLButtonElement>('#admin-filter-completed')
+  const inUseCountEl = document.querySelector<HTMLElement>('#admin-in-use-count')
+  const freeCountEl = document.querySelector<HTMLElement>('#admin-free-count')
+  const completedCountEl = document.querySelector<HTMLElement>('#admin-completed-count')
+  const kickerEl = document.querySelector<HTMLElement>('#admin-schedules-kicker')
+  const titleEl = document.querySelector<HTMLElement>('#admin-schedules-title')
+  const countEl = document.querySelector<HTMLElement>('#admin-schedule-count')
+
+  if (inUseCountEl) inUseCountEl.textContent = String(inUseSchedules.length)
+  if (freeCountEl) freeCountEl.textContent = String(freeSchedules.length)
+  if (completedCountEl) completedCountEl.textContent = String(completedTrips.length)
+  if (inUseButton) {
+    inUseButton.classList.toggle('active', activeAdminScheduleTab === 'in-use')
+    inUseButton.setAttribute('aria-selected', String(activeAdminScheduleTab === 'in-use'))
+  }
+  if (freeButton) {
+    freeButton.classList.toggle('active', activeAdminScheduleTab === 'free')
+    freeButton.setAttribute('aria-selected', String(activeAdminScheduleTab === 'free'))
+  }
+  if (completedButton) {
+    completedButton.classList.toggle('active', activeAdminScheduleTab === 'completed')
+    completedButton.setAttribute('aria-selected', String(activeAdminScheduleTab === 'completed'))
+  }
+
+  if (activeAdminScheduleTab === 'completed') {
+    if (kickerEl) kickerEl.textContent = 'HISTÓRICO DE VIAGENS'
+    if (titleEl) titleEl.textContent = 'Escalas concluídas pela equipe'
+    if (countEl) countEl.textContent = `${completedTrips.length} ${completedTrips.length === 1 ? 'viagem' : 'viagens'}`
+
+    if (completedTrips.length === 0) {
+      list.innerHTML = '<div class="empty-state"><span class="empty-icon">✓</span><h3>Nenhuma escala concluída ainda</h3><p>Quando um motorista finalizar uma viagem com relatório completo, todos os detalhes aparecerão aqui.</p></div>'
+      return
+    }
+    list.innerHTML = completedTrips
+      .map((trip) => renderCompletedTripCard(trip, { showDriver: true, canDelete: true }))
+      .join('')
     return
   }
-  list.innerHTML = orderedSchedules.map((schedule) => `
-    <article class="admin-schedule-card">
-      <div class="admin-schedule-info">
-        <span class="section-kicker">${escapeHtml(schedule.date ? formatDate(schedule.date) : 'Sem data')} · ${escapeHtml(schedule.company || 'Expresso Horizonte')}</span>
-        <h3>${escapeHtml(schedule.route)}</h3>
-        <p>${schedule.prefix ? `Carro ${escapeHtml(schedule.prefix)} · ` : ''}${schedule.journeys.length} ${schedule.journeys.length === 1 ? 'etapa' : 'etapas'}</p>
-        <span class="admin-assignment ${schedule.assignedUid ? 'assigned' : ''}">${schedule.assignedUid ? `Escolhida por ${escapeHtml(schedule.assignedName || 'membro da equipe')}` : 'Escala livre'}</span>
-      </div>
-      <div class="admin-schedule-actions">
-        <button type="button" class="secondary-button" data-edit-schedule="${escapeHtml(schedule.id)}">Editar</button>
-        <button type="button" class="admin-delete-button" data-delete-schedule="${escapeHtml(schedule.id)}">Excluir</button>
-      </div>
-    </article>
-  `).join('')
+
+  const showingInUse = activeAdminScheduleTab === 'in-use'
+  const activeItems = showingInUse ? inUseSchedules : freeSchedules
+  if (kickerEl) kickerEl.textContent = showingInUse ? 'ESCALAS EM ANDAMENTO' : 'DISPONÍVEIS PARA A EQUIPE'
+  if (titleEl) titleEl.textContent = showingInUse ? 'Escalas em uso pela equipe' : 'Escalas livres'
+  if (countEl) countEl.textContent = `${activeItems.length} ${activeItems.length === 1 ? 'escala' : 'escalas'}`
+
+  if (activeItems.length === 0) {
+    list.innerHTML = showingInUse
+      ? '<div class="empty-state"><span class="empty-icon">✓</span><h3>Nenhuma escala em uso no momento</h3><p>Quando um motorista escolher uma escala, o acompanhamento de horários aparecerá aqui.</p></div>'
+      : '<div class="empty-state"><span class="empty-icon">↗</span><h3>Nenhuma escala livre cadastrada</h3><p>Todas as escalas estão em uso ou você pode adicionar uma nova oportunidade.</p></div>'
+    return
+  }
+
+  list.innerHTML = activeItems.map((schedule) => {
+    if (!showingInUse) {
+      return `
+        <article class="admin-schedule-card">
+          <div class="admin-schedule-info">
+            <span class="section-kicker">${escapeHtml(schedule.date ? formatDate(schedule.date) : 'Sem data')} · ${escapeHtml(schedule.company || 'Expresso Horizonte')}</span>
+            <h3>${escapeHtml(schedule.route)}</h3>
+            <p>${schedule.prefix ? `Carro ${escapeHtml(schedule.prefix)} · ` : ''}${schedule.journeys.length} ${schedule.journeys.length === 1 ? 'etapa' : 'etapas'}</p>
+            <span class="admin-assignment">Escala livre</span>
+          </div>
+          <div class="admin-schedule-actions">
+            <button type="button" class="secondary-button" data-edit-schedule="${escapeHtml(schedule.id)}">Editar</button>
+            <button type="button" class="admin-delete-button" data-delete-schedule="${escapeHtml(schedule.id)}">Excluir</button>
+          </div>
+        </article>`
+    }
+
+    const recordedEntries = schedule.journeys
+      .map((journey, index) => ({ journey, index, checkIn: schedule.checkIns[String(index)] ?? null }))
+      .filter((item): item is { journey: Journey; index: number; checkIn: JourneyCheckIn } => item.checkIn !== null)
+    const isUsingClock = recordedEntries.length > 0
+    const latestEntry = recordedEntries[recordedEntries.length - 1]
+    const pontualCount = recordedEntries.filter((e) => e.checkIn.status === 'pontual').length
+    const adiantadoCount = recordedEntries.filter((e) => e.checkIn.status === 'adiantado').length
+    const atrasadoCount = recordedEntries.filter((e) => e.checkIn.status === 'atrasado').length
+
+    const summaryParts = [
+      pontualCount > 0 ? `${pontualCount} pontual` : '',
+      adiantadoCount > 0 ? `${adiantadoCount} adiantado` : '',
+      atrasadoCount > 0 ? `${atrasadoCount} atrasado` : '',
+    ].filter(Boolean)
+
+    const journeyTrackingHtml = schedule.journeys.map((journey, index) => {
+      const checkIn = schedule.checkIns[String(index)]
+      if (!checkIn) {
+        return `
+          <div class="admin-journey-row pending">
+            <div class="admin-journey-place"><time>${escapeHtml(journey.time)}</time><span>${escapeHtml(journey.note)}</span></div>
+            <span class="checkin-badge pending">Aguardando saída</span>
+          </div>`
+      }
+      return `
+        <div class="admin-journey-row recorded">
+          <div class="admin-journey-place">
+            <time>${escapeHtml(journey.time)}</time>
+            <span>${escapeHtml(journey.note)}</span>
+          </div>
+          <div class="admin-journey-result">
+            <span class="checkin-badge ${escapeHtml(checkIn.status)}">Saiu ${escapeHtml(checkIn.actualTime)} · ${escapeHtml(formatPunctualityLabel(checkIn.status, checkIn.diffMinutes))}</span>
+            ${checkIn.justification ? `<p class="admin-journey-justification"><strong>Justificativa:</strong> ${escapeHtml(checkIn.justification)}</p>` : ''}
+          </div>
+        </div>`
+    }).join('')
+
+    const allStagesRecorded = schedule.journeys.length > 0 && recordedEntries.length === schedule.journeys.length
+    const archivedReportsHtml = schedule.completedReports.length > 0
+      ? `<div class="admin-archived-reports">
+          <span class="admin-archived-title">Relatórios anteriores salvos (${schedule.completedReports.length})</span>
+          ${schedule.completedReports.map((report, reportIdx) => {
+            const entries = Object.values(report.checkIns)
+            const p = entries.filter((e) => e.status === 'pontual').length
+            const ad = entries.filter((e) => e.status === 'adiantado').length
+            const at = entries.filter((e) => e.status === 'atrasado').length
+            const when = report.completedAt
+              ? new Intl.DateTimeFormat('pt-BR', { dateStyle: 'short', timeStyle: 'short' }).format(new Date(report.completedAt))
+              : ''
+            return `<div class="admin-archived-item"><strong>Relatório #${reportIdx + 1}</strong>${when ? ` · ${escapeHtml(when)}` : ''} · ${p} pontual, ${ad} adiantado, ${at} atrasado</div>`
+          }).join('')}
+        </div>`
+      : ''
+
+    return `
+      <article class="admin-schedule-card admin-schedule-card-in-use">
+        <div class="admin-schedule-top">
+          <div class="admin-schedule-info">
+            <span class="section-kicker">${escapeHtml(schedule.date ? formatDate(schedule.date) : 'Sem data')} · ${escapeHtml(schedule.company || 'Expresso Horizonte')}</span>
+            <h3>${escapeHtml(schedule.route)}</h3>
+            <p>${schedule.prefix ? `Carro ${escapeHtml(schedule.prefix)} · ` : ''}${schedule.journeys.length} ${schedule.journeys.length === 1 ? 'etapa' : 'etapas'}</p>
+            <div class="admin-usage-badges">
+              <span class="admin-assignment assigned">Em uso por ${escapeHtml(schedule.assignedName || 'membro da equipe')}</span>
+              <span class="admin-clock-status ${isUsingClock ? 'active' : 'idle'}">${isUsingClock
+                ? `Usando o ponto (${recordedEntries.length}/${schedule.journeys.length})${summaryParts.length > 0 ? ` · ${summaryParts.join(', ')}` : ''}`
+                : 'Ainda sem registro no ponto (opcional)'}</span>
+              ${allStagesRecorded ? '<span class="checkin-badge pontual">Relatório completo</span>' : ''}
+            </div>
+            ${latestEntry ? `<p class="admin-last-departure">Último registro: <strong>${escapeHtml(latestEntry.journey.note)}</strong> (previsto ${escapeHtml(latestEntry.journey.time)}, saiu às ${escapeHtml(latestEntry.checkIn.actualTime)} · ${escapeHtml(formatPunctualityLabel(latestEntry.checkIn.status, latestEntry.checkIn.diffMinutes))})</p>` : ''}
+          </div>
+          <div class="admin-schedule-actions">
+            <button type="button" class="secondary-button" data-edit-schedule="${escapeHtml(schedule.id)}">Editar</button>
+            <button type="button" class="admin-delete-button" data-delete-schedule="${escapeHtml(schedule.id)}">Excluir</button>
+          </div>
+        </div>
+        <div class="admin-journey-tracking">
+          ${journeyTrackingHtml}
+        </div>
+        ${archivedReportsHtml}
+      </article>`
+  }).join('')
 }
 
 async function migrateLegacySchedules(user: User, profile: UserProfile) {
@@ -539,8 +861,10 @@ async function activateUserSession(user: User, profile: UserProfile) {
     isAdmin = isDeveloper || adminDocument.exists()
     sessionReady = true
     schedules = []
+    completedTrips = []
     selectedChatUid = null
     activeAdminPanel = 'schedules'
+    activeAdminScheduleTab = 'in-use'
     teamProfiles = []
     conversations = new Map()
     directoryReady = false
@@ -565,6 +889,7 @@ async function activateUserSession(user: User, profile: UserProfile) {
     activeView = 'available'
     clearCloudListeners()
     listenSchedules()
+    listenCompletedTrips()
     listenTeamDirectory()
     listenConversations()
     announcements.start(isDeveloper)
@@ -743,8 +1068,8 @@ document.addEventListener('keydown', (event) => {
 function render() {
   if (!currentUser || !currentProfile) return
 
-  const available = schedules.filter((schedule) => !schedule.assignedUid)
-  const mine = schedules.filter((schedule) => schedule.assignedUid === currentUser!.uid)
+  const available = schedules.filter((schedule) => !schedule.assignedUid && schedule.status !== 'completed')
+  const mine = schedules.filter((schedule) => schedule.assignedUid === currentUser!.uid && schedule.status !== 'completed')
   const visibleSchedules = (activeView === 'available' ? available : mine).filter((schedule) => {
     const search = searchFilters.term.trim().toLocaleLowerCase('pt-BR')
     const matchesText = !search ||
@@ -772,6 +1097,7 @@ function render() {
 
   document.querySelector('#available-nav-count')!.textContent = String(available.length)
   document.querySelector('#mine-nav-count')!.textContent = String(mine.length)
+  document.querySelector('#completed-nav-count')!.textContent = String(completedTrips.length)
   document.querySelector('#available-stat')!.textContent = String(available.length).padStart(2, '0')
   document.querySelector('#mine-stat')!.textContent = String(mine.length).padStart(2, '0')
   document.querySelector('#result-count')!.textContent = `${visibleSchedules.length} ${visibleSchedules.length === 1 ? 'escala' : 'escalas'}`
@@ -780,6 +1106,7 @@ function render() {
   const isAvailableView = activeView === 'available'
   const isScheduleView = activeView === 'available' || activeView === 'mine'
   document.querySelector('#schedule-page')!.classList.toggle('is-hidden', !isScheduleView)
+  document.querySelector('#completed-page')!.classList.toggle('is-hidden', activeView !== 'completed')
   document.querySelector('#transit-page')!.classList.toggle('is-hidden', !isTransitView)
   document.querySelector('#announcements-page')!.classList.toggle('is-hidden', activeView !== 'announcements')
   document.querySelector('#chat-page')!.classList.toggle('is-hidden', activeView !== 'chat')
@@ -788,6 +1115,7 @@ function render() {
   document.querySelector('#breadcrumb-current')!.textContent = ({
     available: 'Escalas livres',
     mine: 'Minhas escalas',
+    completed: 'Escalas concluídas',
     transit: 'Horários Transcol',
     announcements: 'Atualizações',
     chat: 'Conversas privadas',
@@ -796,6 +1124,10 @@ function render() {
   document.querySelectorAll<HTMLButtonElement>('.nav-link').forEach((button) => {
     button.classList.toggle('active', button.dataset.view === activeView)
   })
+  if (activeView === 'completed') {
+    renderCompletedTripsView()
+    return
+  }
   if (activeView === 'chat') {
     renderDirectContacts('#direct-contacts')
     renderChatMessages()
@@ -813,7 +1145,6 @@ function render() {
     document.querySelector<HTMLButtonElement>('#admin-conversations-tab')!.classList.toggle('active', activeAdminPanel === 'conversations')
     document.querySelector<HTMLButtonElement>('#admin-schedules-tab')!.setAttribute('aria-selected', String(activeAdminPanel === 'schedules'))
     document.querySelector<HTMLButtonElement>('#admin-conversations-tab')!.setAttribute('aria-selected', String(activeAdminPanel === 'conversations'))
-    document.querySelector<HTMLElement>('#admin-schedule-count')!.textContent = `${schedules.length} ${schedules.length === 1 ? 'escala' : 'escalas'}`
     renderAdminSchedules()
     renderDirectContacts('#admin-contacts')
     renderChatMessages()
@@ -841,35 +1172,81 @@ function render() {
         ${isAvailableView && isAdmin && !activeFilters ? '<button class="text-button" type="button" data-open-dialog>+ Adicionar a primeira escala</button>' : ''}
       </div>`
   } else {
-    scheduleList.innerHTML = visibleSchedules.map((schedule) => `
-      <article class="schedule-card">
-        <div class="date-block" title="${escapeHtml(formatDate(schedule.date))}"><span>${escapeHtml(formatDatePart(schedule.date, { day: '2-digit' }))}</span><strong>${escapeHtml(formatDatePart(schedule.date, { month: 'short' }))}</strong></div>
-        <div class="schedule-main">
-          <div class="route-label"><span class="route-dot"></span>${escapeHtml(schedule.company || 'Expresso Horizonte')}</div>
-          <h3>${escapeHtml(schedule.route)}</h3>
-          <div class="schedule-meta">
-            <span><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="M10 6v4l2.5 1.5"/></svg>${schedule.journeys.length} ${schedule.journeys.length === 1 ? 'etapa' : 'etapas'}</span>
-            ${schedule.prefix ? `<span><svg viewBox="0 0 20 20" aria-hidden="true"><rect x="3" y="5" width="14" height="11" rx="2"/><path d="M6 8h8M6 12h3"/></svg>Carro ${escapeHtml(schedule.prefix)}</span>` : ''}
-            ${schedule.notes ? `<span class="note-meta"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 4h12v10H9l-4 3v-3H4z"/></svg>${escapeHtml(schedule.notes)}</span>` : ''}
+    scheduleList.innerHTML = visibleSchedules.map((schedule) => {
+      const firstUnrecordedIndex = !isAvailableView
+        ? schedule.journeys.findIndex((_, index) => !schedule.checkIns[String(index)])
+        : -1
+      const journeyItemsHtml = schedule.journeys.map((journey, index) => {
+        if (isAvailableView) {
+          return `<div class="journey-item"><time>${escapeHtml(journey.time)}</time><span>${escapeHtml(journey.note)}</span></div>`
+        }
+        const checkIn = schedule.checkIns[String(index)]
+        const canCheckIn = index === firstUnrecordedIndex
+        return `
+          <div class="journey-item journey-item-checklist ${checkIn ? 'is-recorded' : ''}">
+            <time>${escapeHtml(journey.time)}</time>
+            <div class="journey-stage-body">
+              <div class="journey-stage-row">
+                <span>${escapeHtml(journey.note)}</span>
+                ${checkIn
+                  ? `<div class="journey-checkin-actions">
+                      <span class="checkin-badge ${escapeHtml(checkIn.status)}">Saiu ${escapeHtml(checkIn.actualTime)} · ${escapeHtml(formatPunctualityLabel(checkIn.status, checkIn.diffMinutes))}</span>
+                      <button type="button" class="checkin-edit-button" data-checkin-schedule="${escapeHtml(schedule.id)}" data-checkin-index="${index}">Editar</button>
+                    </div>`
+                  : canCheckIn
+                    ? `<button type="button" class="checkin-button" data-checkin-schedule="${escapeHtml(schedule.id)}" data-checkin-index="${index}">Registrar saída</button>`
+                    : ''}
+              </div>
+              ${checkIn?.justification ? `<small class="journey-justification">Justificativa: ${escapeHtml(checkIn.justification)}</small>` : ''}
+            </div>
+          </div>`
+      }).join('')
+
+      const allStagesRecorded = !isAvailableView &&
+        schedule.journeys.length > 0 &&
+        schedule.journeys.every((_, index) => Boolean(schedule.checkIns[String(index)]))
+      const hasArchivedReports = !isAvailableView && schedule.completedReports.length > 0
+      const reportBarHtml = allStagesRecorded
+        ? `<div class="schedule-report-bar">
+            <button type="button" class="report-primary-button" data-open-report="${escapeHtml(schedule.id)}">Relatório completo</button>
+            <button type="button" class="report-new-button" data-new-report="${escapeHtml(schedule.id)}">Novo relatório</button>
+          </div>`
+        : hasArchivedReports
+          ? `<div class="schedule-report-bar">
+              <button type="button" class="report-new-button" data-open-report="${escapeHtml(schedule.id)}">Relatórios salvos (${schedule.completedReports.length})</button>
+            </div>`
+          : ''
+
+      return `
+        <article class="schedule-card">
+          <div class="date-block" title="${escapeHtml(formatDate(schedule.date))}"><span>${escapeHtml(formatDatePart(schedule.date, { day: '2-digit' }))}</span><strong>${escapeHtml(formatDatePart(schedule.date, { month: 'short' }))}</strong></div>
+          <div class="schedule-main">
+            <div class="route-label"><span class="route-dot"></span>${escapeHtml(schedule.company || 'Expresso Horizonte')}</div>
+            <h3>${escapeHtml(schedule.route)}</h3>
+            <div class="schedule-meta">
+              <span><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="M10 6v4l2.5 1.5"/></svg>${schedule.journeys.length} ${schedule.journeys.length === 1 ? 'etapa' : 'etapas'}</span>
+              ${schedule.prefix ? `<span><svg viewBox="0 0 20 20" aria-hidden="true"><rect x="3" y="5" width="14" height="11" rx="2"/><path d="M6 8h8M6 12h3"/></svg>Carro ${escapeHtml(schedule.prefix)}</span>` : ''}
+              ${schedule.notes ? `<span class="note-meta"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 4h12v10H9l-4 3v-3H4z"/></svg>${escapeHtml(schedule.notes)}</span>` : ''}
+            </div>
+            ${reportBarHtml}
+            <div class="journey-list">
+              ${journeyItemsHtml}
+            </div>
           </div>
-          <div class="journey-list">
-            ${schedule.journeys.map((journey) => `<div class="journey-item"><time>${escapeHtml(journey.time)}</time><span>${escapeHtml(journey.note)}</span></div>`).join('')}
+          <div class="card-action">
+            ${isAvailableView
+              ? `<span class="open-badge"><span></span> LIVRE</span><button class="choose-button" data-choose="${escapeHtml(schedule.id)}" type="button">Escolher escala <span aria-hidden="true">→</span></button>`
+              : `<span class="assigned-badge"><span>✓</span> COM VOCÊ</span><button class="release-button" data-release="${escapeHtml(schedule.id)}" type="button">Liberar escala</button>`}
           </div>
-        </div>
-        <div class="card-action">
-          ${isAvailableView
-            ? `<span class="open-badge"><span></span> LIVRE</span><button class="choose-button" data-choose="${escapeHtml(schedule.id)}" type="button">Escolher escala <span aria-hidden="true">→</span></button>`
-            : `<span class="assigned-badge"><span>✓</span> COM VOCÊ</span><button class="release-button" data-release="${escapeHtml(schedule.id)}" type="button">Liberar escala</button>`}
-        </div>
-      </article>
-    `).join('')
+        </article>`
+    }).join('')
   }
 }
 
 document.querySelectorAll<HTMLButtonElement>('.nav-link').forEach((button) => {
   button.addEventListener('click', () => {
     setMobileMenuOpen(false)
-    const nextView = button.dataset.view as 'available' | 'mine' | 'transit' | 'announcements' | 'chat' | 'admin'
+    const nextView = button.dataset.view as 'available' | 'mine' | 'completed' | 'transit' | 'announcements' | 'chat' | 'admin'
     if (nextView === 'admin' && !isAdmin) return
     if (nextView === activeView) return
     activeView = nextView
@@ -1038,7 +1415,7 @@ scheduleList.addEventListener('click', (event) => {
   const chooseButton = target.closest<HTMLButtonElement>('[data-choose]')
   if (chooseButton) {
     const schedule = schedules.find((item) => item.id === chooseButton.dataset.choose)
-    if (!schedule || schedule.assignedUid || !currentUser || !currentProfile) return
+    if (!schedule || schedule.assignedUid || schedule.status === 'completed' || !currentUser || !currentProfile) return
     const confirmed = window.confirm(`Adicionar "${schedule.route}" à agenda de ${currentProfile.displayName}?`)
     if (!confirmed) return
     void updateDoc(doc(firestore, 'schedules', schedule.id), {
@@ -1051,6 +1428,32 @@ scheduleList.addEventListener('click', (event) => {
     return
   }
 
+  const openReportButton = target.closest<HTMLButtonElement>('[data-open-report]')
+  if (openReportButton) {
+    const schedule = schedules.find((item) => item.id === openReportButton.dataset.openReport)
+    if (!schedule || schedule.assignedUid !== currentUser?.uid) return
+    openReportDialog(schedule)
+    return
+  }
+
+  const newReportButton = target.closest<HTMLButtonElement>('[data-new-report]')
+  if (newReportButton) {
+    const schedule = schedules.find((item) => item.id === newReportButton.dataset.newReport)
+    if (!schedule || schedule.assignedUid !== currentUser?.uid) return
+    void startNewReport(schedule)
+    return
+  }
+
+  const checkInButton = target.closest<HTMLButtonElement>('[data-checkin-schedule]')
+  if (checkInButton) {
+    const scheduleId = checkInButton.dataset.checkinSchedule
+    const index = Number(checkInButton.dataset.checkinIndex)
+    const schedule = schedules.find((item) => item.id === scheduleId)
+    if (!schedule || schedule.assignedUid !== currentUser?.uid || !Number.isInteger(index) || !schedule.journeys[index]) return
+    openCheckInDialog(schedule, index)
+    return
+  }
+
   const releaseButton = target.closest<HTMLButtonElement>('[data-release]')
   if (releaseButton) {
     const schedule = schedules.find((item) => item.id === releaseButton.dataset.release)
@@ -1058,11 +1461,452 @@ scheduleList.addEventListener('click', (event) => {
     void updateDoc(doc(firestore, 'schedules', schedule.id), {
       assignedUid: null,
       assignedName: null,
+      checkIns: {},
+      completedReports: [],
     }).then(() => showToast('Escala liberada para a equipe.')).catch((error: unknown) => {
       console.error('Não foi possível liberar a escala.', error)
       showToast(`Não foi possível liberar a escala: ${firebaseErrorMessage(error)}`)
     })
   }
+})
+
+function readReportAnswers(): TripReportAnswers {
+  const form = document.querySelector<HTMLFormElement>('#report-form')!
+  const getRadio = (name: string): YesNoAnswer => {
+    const checked = form.querySelector<HTMLInputElement>(`input[name="${name}"]:checked`)
+    return checked?.value === 'sim' ? 'sim' : 'nao'
+  }
+  return {
+    vehicleProblems: getRadio('vehicleProblems'),
+    vehicleProblemsDetails: document.querySelector<HTMLTextAreaElement>('#report-vehicle-details')!.value.trim(),
+    routeProblems: getRadio('routeProblems'),
+    routeProblemsDetails: document.querySelector<HTMLTextAreaElement>('#report-route-details')!.value.trim(),
+    hadDelays: getRadio('hadDelays'),
+    delaysJustification: document.querySelector<HTMLTextAreaElement>('#report-delays-details')!.value.trim(),
+    safetyIssue: getRadio('safetyIssue'),
+    safetyReason: document.querySelector<HTMLTextAreaElement>('#report-safety-details')!.value.trim(),
+  }
+}
+
+function setReportRadio(name: string, value: YesNoAnswer) {
+  const input = document.querySelector<HTMLInputElement>(`#report-form input[name="${name}"][value="${value}"]`)
+  if (input) input.checked = true
+}
+
+function syncReportQuestionnaireUi() {
+  const answers = readReportAnswers()
+
+  const vehicleField = document.querySelector<HTMLLabelElement>('#report-vehicle-details-field')!
+  const vehicleInput = document.querySelector<HTMLTextAreaElement>('#report-vehicle-details')!
+  vehicleField.classList.toggle('is-hidden', answers.vehicleProblems !== 'sim')
+  vehicleInput.required = answers.vehicleProblems === 'sim'
+
+  const routeField = document.querySelector<HTMLLabelElement>('#report-route-details-field')!
+  const routeInput = document.querySelector<HTMLTextAreaElement>('#report-route-details')!
+  routeField.classList.toggle('is-hidden', answers.routeProblems !== 'sim')
+  routeInput.required = answers.routeProblems === 'sim'
+
+  const delaysField = document.querySelector<HTMLLabelElement>('#report-delays-details-field')!
+  const delaysInput = document.querySelector<HTMLTextAreaElement>('#report-delays-details')!
+  delaysField.classList.toggle('is-hidden', answers.hadDelays !== 'sim')
+  delaysInput.required = answers.hadDelays === 'sim'
+
+  const safetyWarning = document.querySelector<HTMLDivElement>('#report-safety-warning')!
+  const safetyField = document.querySelector<HTMLLabelElement>('#report-safety-details-field')!
+  const safetyInput = document.querySelector<HTMLTextAreaElement>('#report-safety-details')!
+  const safetyYes = answers.safetyIssue === 'sim'
+  safetyWarning.classList.toggle('is-hidden', !safetyYes)
+  safetyField.classList.toggle('is-hidden', !safetyYes)
+  safetyInput.required = safetyYes
+
+  document.querySelector<HTMLButtonElement>('#report-new-button')!.classList.toggle('is-hidden', !activeReportCanStartNew || safetyYes)
+}
+
+function buildReportText(
+  schedule: Schedule,
+  checkIns: Record<string, JourneyCheckIn>,
+  driverName: string,
+  answers?: TripReportAnswers,
+): string {
+  const lines = [
+    `RELATÓRIO DE VIAGEM — EXPRESSO HORIZONTE`,
+    `Linha: ${schedule.route}`,
+    `Empresa: ${schedule.company || 'Expresso Horizonte'}${schedule.prefix ? ` | Carro: ${schedule.prefix}` : ''}`,
+    `Data: ${schedule.date ? formatDate(schedule.date) : 'Sem data'} | Motorista: ${driverName}`,
+    ``,
+    ...schedule.journeys.map((journey, index) => {
+      const checkIn = checkIns[String(index)]
+      if (!checkIn) return `${index + 1}. ${journey.time} ${journey.note} — Não registrado`
+      const base = `${index + 1}. ${journey.time} ${journey.note} — Saiu ${checkIn.actualTime} (${formatPunctualityLabel(checkIn.status, checkIn.diffMinutes)})`
+      return checkIn.justification ? `${base} | Justificativa: ${checkIn.justification}` : base
+    }),
+  ]
+  if (answers) {
+    lines.push(
+      ``,
+      `AVALIAÇÃO DA VIAGEM E SEGURANÇA`,
+      `- O carro apresenta problemas?: ${answers.vehicleProblems === 'sim' ? `Sim (${answers.vehicleProblemsDetails || 'Sem detalhes'})` : 'Não'}`,
+      `- Problema na linha?: ${answers.routeProblems === 'sim' ? `Sim (${answers.routeProblemsDetails || 'Sem detalhes'})` : 'Não'}`,
+      `- Houve atrasos?: ${answers.hadDelays === 'sim' ? `Sim (${answers.delaysJustification || 'Sem justificativa'})` : 'Não'}`,
+      `- Segurança / Impedimento para continuar?: ${answers.safetyIssue === 'sim' ? `Sim — NÃO CONTINUAR (${answers.safetyReason || 'Sem motivo'})` : 'Não'}`,
+    )
+  }
+  return lines.join('\n')
+}
+
+function openReportDialog(schedule: Schedule) {
+  activeReportScheduleId = schedule.id
+  const allCurrentRecorded = schedule.journeys.length > 0 &&
+    schedule.journeys.every((_, index) => Boolean(schedule.checkIns[String(index)]))
+  activeReportCanStartNew = allCurrentRecorded
+  const latestArchived = schedule.completedReports[schedule.completedReports.length - 1]
+  const displayCheckIns = allCurrentRecorded
+    ? schedule.checkIns
+    : (latestArchived?.checkIns ?? schedule.checkIns)
+
+  const subtitleParts = [
+    schedule.company || 'Expresso Horizonte',
+    schedule.prefix ? `Carro ${schedule.prefix}` : '',
+    schedule.date ? formatDate(schedule.date) : '',
+    `Motorista: ${currentProfile?.displayName || schedule.assignedName || 'Equipe'}`,
+  ].filter(Boolean)
+
+  document.querySelector<HTMLElement>('#report-dialog-title')!.textContent = schedule.route
+  document.querySelector<HTMLElement>('#report-dialog-subtitle')!.textContent = subtitleParts.join(' · ')
+
+  const entries = schedule.journeys.map((journey, index) => ({
+    journey,
+    checkIn: displayCheckIns[String(index)] ?? null,
+  }))
+  const recordedCount = entries.filter((e) => e.checkIn !== null).length
+  const pontualCount = entries.filter((e) => e.checkIn?.status === 'pontual').length
+  const adiantadoCount = entries.filter((e) => e.checkIn?.status === 'adiantado').length
+  const atrasadoCount = entries.filter((e) => e.checkIn?.status === 'atrasado').length
+
+  document.querySelector<HTMLDivElement>('#report-dialog-summary')!.innerHTML = `
+    <div class="report-stat"><span>ETAPAS</span><strong>${recordedCount}/${schedule.journeys.length}</strong></div>
+    <div class="report-stat pontual"><span>PONTUAIS</span><strong>${pontualCount}</strong></div>
+    <div class="report-stat adiantado"><span>ADIANTADAS</span><strong>${adiantadoCount}</strong></div>
+    <div class="report-stat atrasado"><span>ATRASADAS</span><strong>${atrasadoCount}</strong></div>
+  `
+
+  document.querySelector<HTMLDivElement>('#report-dialog-stages')!.innerHTML = entries.map(({ journey, checkIn }, index) => `
+    <div class="report-stage-item">
+      <div class="report-stage-main">
+        <span class="journey-step">${String(index + 1).padStart(2, '0')}</span>
+        <div>
+          <strong>${escapeHtml(journey.time)} · ${escapeHtml(journey.note)}</strong>
+          ${checkIn?.justification ? `<p class="admin-journey-justification">Justificativa: ${escapeHtml(checkIn.justification)}</p>` : ''}
+        </div>
+      </div>
+      ${checkIn
+        ? `<span class="checkin-badge ${escapeHtml(checkIn.status)}">Saiu ${escapeHtml(checkIn.actualTime)} · ${escapeHtml(formatPunctualityLabel(checkIn.status, checkIn.diffMinutes))}</span>`
+        : '<span class="checkin-badge pending">Não registrado</span>'}
+    </div>
+  `).join('')
+
+  const historyEl = document.querySelector<HTMLDivElement>('#report-dialog-history')!
+  if (schedule.completedReports.length > 0) {
+    historyEl.classList.remove('is-hidden')
+    historyEl.innerHTML = `
+      <span class="section-kicker">HISTÓRICO DE RELATÓRIOS SALVOS (${schedule.completedReports.length})</span>
+      <div class="report-history-list">
+        ${schedule.completedReports.map((report, idx) => {
+          const rEntries = Object.values(report.checkIns)
+          const p = rEntries.filter((e) => e.status === 'pontual').length
+          const ad = rEntries.filter((e) => e.status === 'adiantado').length
+          const at = rEntries.filter((e) => e.status === 'atrasado').length
+          const when = report.completedAt
+            ? new Intl.DateTimeFormat('pt-BR', { dateStyle: 'short', timeStyle: 'short' }).format(new Date(report.completedAt))
+            : 'Registrado'
+          return `<div class="report-history-item"><strong>Relatório #${idx + 1} · ${escapeHtml(when)}</strong><span>${p} pontual · ${ad} adiantado · ${at} atrasado</span></div>`
+        }).join('')}
+      </div>`
+  } else {
+    historyEl.classList.add('is-hidden')
+    historyEl.innerHTML = ''
+  }
+
+  setReportRadio('vehicleProblems', 'nao')
+  setReportRadio('routeProblems', 'nao')
+  setReportRadio('safetyIssue', 'nao')
+  document.querySelector<HTMLTextAreaElement>('#report-vehicle-details')!.value = ''
+  document.querySelector<HTMLTextAreaElement>('#report-route-details')!.value = ''
+  document.querySelector<HTMLTextAreaElement>('#report-safety-details')!.value = ''
+
+  const lateJustifications = entries
+    .filter((item) => item.checkIn?.status === 'atrasado' && item.checkIn.justification)
+    .map((item) => `${item.journey.time} ${item.journey.note}: ${item.checkIn!.justification}`)
+    .join(' | ')
+  setReportRadio('hadDelays', atrasadoCount > 0 ? 'sim' : 'nao')
+  document.querySelector<HTMLTextAreaElement>('#report-delays-details')!.value = lateJustifications
+
+  syncReportQuestionnaireUi()
+  reportDialog.showModal()
+}
+
+async function startNewReport(schedule: Schedule) {
+  if (!currentUser || !currentProfile || schedule.assignedUid !== currentUser.uid) return
+  const allCurrentRecorded = schedule.journeys.length > 0 &&
+    schedule.journeys.every((_, index) => Boolean(schedule.checkIns[String(index)]))
+  if (!allCurrentRecorded) return
+  if (!window.confirm('Salvar este relatório no histórico e iniciar um novo relatório para esta escala?')) return
+
+  const nextReports = [
+    ...schedule.completedReports,
+    {
+      id: crypto.randomUUID(),
+      completedAt: new Date().toISOString(),
+      driverName: currentProfile.displayName,
+      checkIns: schedule.checkIns,
+    },
+  ]
+  try {
+    await updateDoc(doc(firestore, 'schedules', schedule.id), {
+      completedReports: nextReports,
+      checkIns: {},
+    })
+    if (reportDialog.open) reportDialog.close()
+    showToast('Relatório salvo! Você pode iniciar um novo relatório.')
+  } catch (error) {
+    console.error('Não foi possível iniciar um novo relatório.', error)
+    showToast(`Não foi possível iniciar novo relatório: ${firebaseErrorMessage(error)}`)
+  }
+}
+
+document.querySelector<HTMLElement>('#report-questionnaire')!.addEventListener('change', syncReportQuestionnaireUi)
+document.querySelector<HTMLButtonElement>('#close-report-dialog')!.addEventListener('click', () => reportDialog.close())
+document.querySelector<HTMLButtonElement>('#done-report-dialog')!.addEventListener('click', () => reportDialog.close())
+reportDialog.addEventListener('close', () => {
+  activeReportScheduleId = null
+  activeReportCanStartNew = false
+})
+document.querySelector<HTMLButtonElement>('#report-new-button')!.addEventListener('click', () => {
+  if (!activeReportScheduleId) return
+  if (readReportAnswers().safetyIssue === 'sim') {
+    showToast('Por motivo de segurança, não continue com novo relatório. Finalize a viagem.')
+    return
+  }
+  const schedule = schedules.find((item) => item.id === activeReportScheduleId)
+  if (schedule) void startNewReport(schedule)
+})
+document.querySelector<HTMLButtonElement>('#copy-report-button')!.addEventListener('click', () => {
+  if (!activeReportScheduleId) return
+  const schedule = schedules.find((item) => item.id === activeReportScheduleId)
+  if (!schedule) return
+  const allCurrentRecorded = schedule.journeys.length > 0 &&
+    schedule.journeys.every((_, index) => Boolean(schedule.checkIns[String(index)]))
+  const latestArchived = schedule.completedReports[schedule.completedReports.length - 1]
+  const checkInsToCopy = allCurrentRecorded ? schedule.checkIns : (latestArchived?.checkIns ?? schedule.checkIns)
+  const text = buildReportText(
+    schedule,
+    checkInsToCopy,
+    currentProfile?.displayName || schedule.assignedName || 'Motorista',
+    readReportAnswers(),
+  )
+  void navigator.clipboard.writeText(text).then(() => {
+    showToast('Relatório copiado!')
+  }).catch(() => {
+    showToast('Não foi possível copiar o relatório automaticamente.')
+  })
+})
+
+document.querySelector<HTMLFormElement>('#report-form')!.addEventListener('submit', (event) => {
+  event.preventDefault()
+  if (!activeReportScheduleId || !currentUser || !currentProfile) return
+  const schedule = schedules.find((item) => item.id === activeReportScheduleId)
+  if (!schedule || schedule.assignedUid !== currentUser.uid) return
+
+  const answers = readReportAnswers()
+  if (answers.vehicleProblems === 'sim' && !answers.vehicleProblemsDetails) {
+    showToast('Descreva os problemas apresentados pelo carro.')
+    document.querySelector<HTMLTextAreaElement>('#report-vehicle-details')!.focus()
+    return
+  }
+  if (answers.routeProblems === 'sim' && !answers.routeProblemsDetails) {
+    showToast('Descreva o problema encontrado na linha.')
+    document.querySelector<HTMLTextAreaElement>('#report-route-details')!.focus()
+    return
+  }
+  if (answers.hadDelays === 'sim' && !answers.delaysJustification) {
+    showToast('Informe a justificativa dos atrasos.')
+    document.querySelector<HTMLTextAreaElement>('#report-delays-details')!.focus()
+    return
+  }
+  if (answers.safetyIssue === 'sim' && !answers.safetyReason) {
+    showToast('Explique o motivo de segurança para não continuar com a viagem.')
+    document.querySelector<HTMLTextAreaElement>('#report-safety-details')!.focus()
+    return
+  }
+
+  const allCurrentRecorded = schedule.journeys.length > 0 &&
+    schedule.journeys.every((_, index) => Boolean(schedule.checkIns[String(index)]))
+  const latestArchived = schedule.completedReports[schedule.completedReports.length - 1]
+  const finalCheckIns = allCurrentRecorded ? schedule.checkIns : (latestArchived?.checkIns ?? schedule.checkIns)
+
+  const finalizeButton = document.querySelector<HTMLButtonElement>('#finalize-trip-button')!
+  finalizeButton.disabled = true
+  void (async () => {
+    try {
+      await addDoc(collection(firestore, 'completedTrips'), {
+        scheduleId: schedule.id,
+        route: schedule.route,
+        company: schedule.company,
+        date: schedule.date,
+        time: schedule.time,
+        prefix: schedule.prefix,
+        notes: schedule.notes,
+        journeys: schedule.journeys,
+        driverUid: currentUser.uid,
+        driverName: currentProfile.displayName,
+        checkIns: finalCheckIns,
+        report: answers,
+        completedAt: serverTimestamp(),
+      })
+      await updateDoc(doc(firestore, 'schedules', schedule.id), {
+        assignedUid: null,
+        assignedName: null,
+        checkIns: {},
+        completedReports: [],
+        status: 'completed',
+      })
+      reportDialog.close()
+      activeView = 'completed'
+      render()
+      showToast('Viagem finalizada! Relatório enviado para Escalas concluídas.')
+    } catch (error) {
+      console.error('Não foi possível finalizar a viagem.', error)
+      showToast(`Não foi possível finalizar a viagem: ${firebaseErrorMessage(error)}`)
+    } finally {
+      finalizeButton.disabled = false
+    }
+  })()
+})
+
+function updateCheckInPreview() {
+  if (!activeCheckInTarget) return
+  const schedule = schedules.find((item) => item.id === activeCheckInTarget!.scheduleId)
+  const journey = schedule?.journeys[activeCheckInTarget.index]
+  if (!journey) return
+  const timeInput = document.querySelector<HTMLInputElement>('#checkin-actual-time')!
+  const preview = document.querySelector<HTMLDivElement>('#checkin-status-preview')!
+  const justificationField = document.querySelector<HTMLLabelElement>('#checkin-justification-field')!
+  const justificationLabel = document.querySelector<HTMLSpanElement>('#checkin-justification-label')!
+  const justificationInput = document.querySelector<HTMLTextAreaElement>('#checkin-justification')!
+  const actualTime = timeInput.value.trim()
+  if (!actualTime) {
+    preview.className = 'checkin-status-preview'
+    preview.textContent = 'Informe o horário em que você saiu para calcular a pontualidade.'
+    justificationField.classList.add('is-hidden')
+    justificationInput.required = false
+    return
+  }
+  const { status, diffMinutes } = evaluatePunctuality(journey.time, actualTime)
+  const label = formatPunctualityLabel(status, diffMinutes)
+  preview.className = `checkin-status-preview ${status}`
+  preview.innerHTML = `<strong>${escapeHtml(label)}</strong><span>${
+    status === 'pontual'
+      ? 'Saída exatamente no horário previsto.'
+      : status === 'adiantado'
+        ? `Saída ${Math.abs(diffMinutes)} minuto(s) antes do horário previsto.`
+        : `Saída ${diffMinutes} minuto(s) após o horário previsto. Informe a justificativa abaixo.`
+  }</span>`
+  const isLate = status === 'atrasado'
+  justificationField.classList.remove('is-hidden')
+  justificationInput.required = isLate
+  justificationLabel.innerHTML = isLate
+    ? 'Justificativa do atraso <span class="required-mark" aria-hidden="true">*</span>'
+    : 'Observação (opcional)'
+}
+
+function openCheckInDialog(schedule: Schedule, index: number) {
+  const journey = schedule.journeys[index]
+  if (!journey) return
+  activeCheckInTarget = { scheduleId: schedule.id, index }
+  const existing = schedule.checkIns[String(index)]
+  document.querySelector<HTMLElement>('#checkin-dialog-title')!.textContent = journey.note
+  document.querySelector<HTMLElement>('#checkin-dialog-subtitle')!.textContent = schedule.route
+  document.querySelector<HTMLElement>('#checkin-scheduled-time')!.textContent = journey.time
+  const actualInput = document.querySelector<HTMLInputElement>('#checkin-actual-time')!
+  const justificationInput = document.querySelector<HTMLTextAreaElement>('#checkin-justification')!
+  const removeButton = document.querySelector<HTMLButtonElement>('#checkin-remove-button')!
+  actualInput.value = existing?.actualTime ?? currentLocalTimeInput()
+  justificationInput.value = existing?.justification ?? ''
+  removeButton.classList.toggle('is-hidden', !existing)
+  updateCheckInPreview()
+  checkInDialog.showModal()
+}
+
+document.querySelector<HTMLInputElement>('#checkin-actual-time')!.addEventListener('input', updateCheckInPreview)
+document.querySelector<HTMLButtonElement>('#close-checkin-dialog')!.addEventListener('click', () => checkInDialog.close())
+document.querySelector<HTMLButtonElement>('#cancel-checkin-dialog')!.addEventListener('click', () => checkInDialog.close())
+checkInDialog.addEventListener('close', () => {
+  activeCheckInTarget = null
+})
+
+document.querySelector<HTMLButtonElement>('#checkin-remove-button')!.addEventListener('click', () => {
+  if (!activeCheckInTarget || !currentUser) return
+  const schedule = schedules.find((item) => item.id === activeCheckInTarget!.scheduleId)
+  if (!schedule || schedule.assignedUid !== currentUser.uid) return
+  const nextCheckIns: Record<string, JourneyCheckIn> = {}
+  for (const [key, value] of Object.entries(schedule.checkIns)) {
+    if (Number(key) < activeCheckInTarget.index) {
+      nextCheckIns[key] = value
+    }
+  }
+  const removeButton = document.querySelector<HTMLButtonElement>('#checkin-remove-button')!
+  removeButton.disabled = true
+  void updateDoc(doc(firestore, 'schedules', schedule.id), { checkIns: nextCheckIns }).then(() => {
+    checkInDialog.close()
+    showToast('Registro de saída removido.')
+  }).catch((error: unknown) => {
+    console.error('Não foi possível remover o registro de saída.', error)
+    showToast(`Não foi possível remover o registro: ${firebaseErrorMessage(error)}`)
+  }).finally(() => {
+    removeButton.disabled = false
+  })
+})
+
+document.querySelector<HTMLFormElement>('#checkin-form')!.addEventListener('submit', (event) => {
+  event.preventDefault()
+  if (!activeCheckInTarget || !currentUser) return
+  const schedule = schedules.find((item) => item.id === activeCheckInTarget!.scheduleId)
+  const journey = schedule?.journeys[activeCheckInTarget.index]
+  if (!schedule || !journey || schedule.assignedUid !== currentUser.uid) return
+
+  const actualTime = document.querySelector<HTMLInputElement>('#checkin-actual-time')!.value.trim()
+  const justification = document.querySelector<HTMLTextAreaElement>('#checkin-justification')!.value.trim()
+  if (!actualTime) {
+    showToast('Informe o horário em que você saiu.')
+    return
+  }
+  const { status, diffMinutes } = evaluatePunctuality(journey.time, actualTime)
+  if (status === 'atrasado' && !justification) {
+    showToast('Informe a justificativa do atraso para registrar a saída.')
+    return
+  }
+
+  const submitButton = document.querySelector<HTMLButtonElement>('#checkin-submit-button')!
+  submitButton.disabled = true
+  const nextCheckIns: Record<string, JourneyCheckIn> = {
+    ...schedule.checkIns,
+    [String(activeCheckInTarget.index)]: {
+      actualTime,
+      status,
+      diffMinutes,
+      justification,
+      recordedAt: new Date().toISOString(),
+    },
+  }
+  void updateDoc(doc(firestore, 'schedules', schedule.id), { checkIns: nextCheckIns }).then(() => {
+    checkInDialog.close()
+    showToast(`Ponto registrado: ${formatPunctualityLabel(status, diffMinutes)}.`)
+  }).catch((error: unknown) => {
+    console.error('Não foi possível registrar o ponto.', error)
+    showToast(`Não foi possível registrar o ponto: ${firebaseErrorMessage(error)}`)
+  }).finally(() => {
+    submitButton.disabled = false
+  })
 })
 
 document.querySelector<HTMLFormElement>('#schedule-form')!.addEventListener('submit', (event) => {
@@ -1107,6 +1951,7 @@ document.querySelector<HTMLFormElement>('#schedule-form')!.addEventListener('sub
       createdAt: serverTimestamp(),
       assignedUid: null,
       assignedName: null,
+      status: 'open',
     })
   void saveOperation.then(() => {
     form.reset()
@@ -1298,10 +2143,48 @@ document.querySelector<HTMLButtonElement>('#admin-conversations-tab')!.addEventL
   activeAdminPanel = 'conversations'
   render()
 })
+document.querySelector<HTMLButtonElement>('#admin-filter-in-use')!.addEventListener('click', () => {
+  activeAdminScheduleTab = 'in-use'
+  renderAdminSchedules()
+})
+document.querySelector<HTMLButtonElement>('#admin-filter-free')!.addEventListener('click', () => {
+  activeAdminScheduleTab = 'free'
+  renderAdminSchedules()
+})
+document.querySelector<HTMLButtonElement>('#admin-filter-completed')!.addEventListener('click', () => {
+  activeAdminScheduleTab = 'completed'
+  renderAdminSchedules()
+})
+
+function deleteCompletedTripRecord(tripId: string) {
+  if (!isAdmin) return
+  const trip = completedTrips.find((item) => item.id === tripId)
+  if (!trip) return
+  if (!window.confirm(`Excluir o registro concluído "${trip.route}" de ${trip.driverName}? Esta ação não pode ser desfeita.`)) return
+  void deleteDoc(doc(firestore, 'completedTrips', trip.id)).then(() => {
+    showToast('Registro de viagem concluída excluído.')
+  }).catch((error: unknown) => {
+    console.error('Não foi possível excluir a viagem concluída.', error)
+    showToast(`Não foi possível excluir o registro: ${firebaseErrorMessage(error)}`)
+  })
+}
+
+document.querySelector<HTMLDivElement>('#completed-list')!.addEventListener('click', (event) => {
+  if (!isAdmin) return
+  const deleteTripButton = (event.target as HTMLElement).closest<HTMLButtonElement>('[data-delete-completed-trip]')
+  if (deleteTripButton?.dataset.deleteCompletedTrip) {
+    deleteCompletedTripRecord(deleteTripButton.dataset.deleteCompletedTrip)
+  }
+})
 
 document.querySelector<HTMLDivElement>('#admin-schedule-list')!.addEventListener('click', (event) => {
   if (!isAdmin) return
   const target = event.target as HTMLElement
+  const deleteTripButton = target.closest<HTMLButtonElement>('[data-delete-completed-trip]')
+  if (deleteTripButton?.dataset.deleteCompletedTrip) {
+    deleteCompletedTripRecord(deleteTripButton.dataset.deleteCompletedTrip)
+    return
+  }
   const editButton = target.closest<HTMLButtonElement>('[data-edit-schedule]')
   if (editButton) {
     const schedule = schedules.find((item) => item.id === editButton.dataset.editSchedule)
@@ -1375,6 +2258,7 @@ onAuthStateChanged(firebaseAuth, (user) => {
   isAdmin = false
   isDeveloper = false
   schedules = []
+  completedTrips = []
   setupUser = null
   activeView = 'available'
   teamProfiles = []
@@ -1382,6 +2266,7 @@ onAuthStateChanged(firebaseAuth, (user) => {
   directoryReady = false
   conversationsReady = false
   activeAdminPanel = 'schedules'
+  activeAdminScheduleTab = 'in-use'
   selectedChatUid = null
   chatMessages = []
   announcements.stop()

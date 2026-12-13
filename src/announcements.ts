@@ -1,17 +1,18 @@
+import type { Timestamp } from 'firebase/firestore'
 import {
   addDoc,
   collection,
   deleteDoc,
   doc,
+  firebaseAuth,
+  firestore,
   limit,
   onSnapshot,
   orderBy,
   query,
   serverTimestamp,
   updateDoc,
-  type Timestamp,
-} from 'firebase/firestore'
-import { firebaseAuth, firestore } from './firebase'
+} from './firebase'
 import { uploadImageToDrive } from './drive-upload'
 import { firebaseErrorMessage } from './firebase-errors'
 import { escapeHtml } from './html'

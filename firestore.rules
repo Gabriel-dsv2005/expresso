@@ -104,7 +104,8 @@ service cloud.firestore {
       allow create: if isAdmin()
         && request.resource.data.keys().hasOnly([
           'route', 'company', 'date', 'time', 'prefix', 'notes',
-          'journeys', 'createdBy', 'createdAt', 'assignedUid', 'assignedName'
+          'journeys', 'createdBy', 'createdAt', 'assignedUid', 'assignedName',
+          'checkIns', 'completedReports', 'status'
         ])
         && request.resource.data.keys().hasAll([
           'route', 'company', 'date', 'time', 'prefix', 'notes',
@@ -132,21 +133,90 @@ service cloud.firestore {
         && request.resource.data.notes.size() <= 300
         && request.resource.data.journeys is list
         && request.resource.data.journeys.size() > 0
-        && request.resource.data.journeys.size() <= 30;
+        && request.resource.data.journeys.size() <= 30
+        && (!('status' in request.resource.data)
+          || request.resource.data.status == 'open')
+        && (!('checkIns' in request.resource.data)
+          || (request.resource.data.checkIns is map && request.resource.data.checkIns.size() == 0))
+        && (!('completedReports' in request.resource.data)
+          || (request.resource.data.completedReports is list && request.resource.data.completedReports.size() == 0));
 
       allow update: if isAdmin()
         || (signedIn()
-          && request.resource.data.diff(resource.data).affectedKeys()
-            .hasOnly(['assignedUid', 'assignedName'])
           && (
             (resource.data.assignedUid == null
+              && (!('status' in resource.data) || resource.data.status != 'completed')
+              && request.resource.data.diff(resource.data).affectedKeys()
+                .hasOnly(['assignedUid', 'assignedName'])
               && request.resource.data.assignedUid == request.auth.uid
               && request.resource.data.assignedName == profileName(request.auth.uid))
             || (resource.data.assignedUid == request.auth.uid
+              && request.resource.data.diff(resource.data).affectedKeys()
+                .hasOnly(['assignedUid', 'assignedName', 'checkIns', 'completedReports', 'status'])
               && request.resource.data.assignedUid == null
-              && request.resource.data.assignedName == null)
+              && request.resource.data.assignedName == null
+              && (!('status' in request.resource.data)
+                || request.resource.data.status in ['open', 'completed'])
+              && (!('checkIns' in request.resource.data)
+                || (request.resource.data.checkIns is map && request.resource.data.checkIns.size() == 0))
+              && (!('completedReports' in request.resource.data)
+                || (request.resource.data.completedReports is list && request.resource.data.completedReports.size() == 0)))
+            || (resource.data.assignedUid == request.auth.uid
+              && request.resource.data.assignedUid == request.auth.uid
+              && request.resource.data.diff(resource.data).affectedKeys()
+                .hasOnly(['checkIns', 'completedReports'])
+              && (!('checkIns' in request.resource.data)
+                || (request.resource.data.checkIns is map && request.resource.data.checkIns.size() <= 30))
+              && (!('completedReports' in request.resource.data)
+                || (request.resource.data.completedReports is list && request.resource.data.completedReports.size() <= 30)))
           ));
       allow delete: if isAdmin();
+    }
+
+    match /completedTrips/{tripId} {
+      allow read: if signedIn()
+        && (isAdmin() || resource.data.driverUid == request.auth.uid);
+      allow create: if signedIn()
+        && request.resource.data.keys().hasOnly([
+          'scheduleId', 'route', 'company', 'date', 'time', 'prefix', 'notes',
+          'journeys', 'driverUid', 'driverName', 'checkIns', 'report', 'completedAt'
+        ])
+        && request.resource.data.keys().hasAll([
+          'scheduleId', 'route', 'company', 'date', 'time', 'prefix', 'notes',
+          'journeys', 'driverUid', 'driverName', 'checkIns', 'report', 'completedAt'
+        ])
+        && request.resource.data.driverUid == request.auth.uid
+        && request.resource.data.driverName == profileName(request.auth.uid)
+        && request.resource.data.scheduleId is string
+        && request.resource.data.route is string
+        && request.resource.data.route.size() > 0
+        && request.resource.data.route.size() <= 100
+        && request.resource.data.company is string
+        && request.resource.data.company.size() <= 60
+        && request.resource.data.date is string
+        && request.resource.data.time is string
+        && request.resource.data.prefix is string
+        && request.resource.data.prefix.size() <= 20
+        && request.resource.data.notes is string
+        && request.resource.data.notes.size() <= 300
+        && request.resource.data.journeys is list
+        && request.resource.data.journeys.size() > 0
+        && request.resource.data.journeys.size() <= 30
+        && request.resource.data.checkIns is map
+        && request.resource.data.checkIns.size() <= 30
+        && request.resource.data.report is map
+        && request.resource.data.report.keys().hasOnly([
+          'vehicleProblems', 'vehicleProblemsDetails',
+          'routeProblems', 'routeProblemsDetails',
+          'hadDelays', 'delaysJustification',
+          'safetyIssue', 'safetyReason'
+        ])
+        && request.resource.data.report.vehicleProblems in ['sim', 'nao']
+        && request.resource.data.report.routeProblems in ['sim', 'nao']
+        && request.resource.data.report.hadDelays in ['sim', 'nao']
+        && request.resource.data.report.safetyIssue in ['sim', 'nao']
+        && request.resource.data.completedAt == request.time;
+      allow update, delete: if isAdmin();
     }
 
     match /chats/{driverUid} {
