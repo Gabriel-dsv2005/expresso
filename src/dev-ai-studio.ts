@@ -266,30 +266,42 @@ export async function runDevTemplatePrompt(
     throw new Error('Firebase não está configurado neste ambiente.')
   }
 
-  const templateId = (templateIdOverride || getSavedTemplateId()).trim() || DEFAULT_TEMPLATE_ID
-  try {
-    const result = await model.generateContent({
-      templateId,
-      templateVariables: {
-        tarefa,
-        entrada,
-      },
-    })
+  const primaryId = (templateIdOverride || getSavedTemplateId()).trim() || DEFAULT_TEMPLATE_ID
+  const candidateIds = Array.from(new Set([primaryId, DEFAULT_TEMPLATE_ID, 'entrada-instrues-do-sistema', 'dev-assistente-producao']))
 
-    const text = result.response.text()
-    const meta = result.response.usageMetadata
-    const usage: DevAiUsage | null = meta
-      ? {
-          promptTokens: meta.promptTokenCount ?? 0,
-          outputTokens: meta.candidatesTokenCount ?? 0,
-          totalTokens: meta.totalTokenCount ?? 0,
-        }
-      : null
+  let lastError: unknown = null
+  for (const templateId of candidateIds) {
+    try {
+      const result = await model.generateContent({
+        templateId,
+        templateVariables: {
+          tarefa,
+          entrada,
+        },
+      })
 
-    return { text, usage, templateId }
-  } catch (error) {
-    throw new Error(formatAiError(error, templateId))
+      const text = result.response.text()
+      const meta = result.response.usageMetadata
+      const usage: DevAiUsage | null = meta
+        ? {
+            promptTokens: meta.promptTokenCount ?? 0,
+            outputTokens: meta.candidatesTokenCount ?? 0,
+            totalTokens: meta.totalTokenCount ?? 0,
+          }
+        : null
+
+      return { text, usage, templateId }
+    } catch (error) {
+      lastError = error
+      const msg = error instanceof Error ? error.message.toLowerCase() : String(error).toLowerCase()
+      // If it's not a not-found / template error, throw immediately (e.g. App Check or quota)
+      if (!msg.includes('not found') && !msg.includes('404') && !msg.includes('template')) {
+        throw new Error(formatAiError(error, templateId))
+      }
+    }
   }
+
+  throw new Error(formatAiError(lastError, primaryId))
 }
 
 export async function generateScheduleDraftWithDevAi(
