@@ -60,7 +60,7 @@ type DevAiStudioOptions = {
 
 const TEMPLATE_ID_STORAGE_KEY = 'expresso_dev_ai_template_id'
 const HISTORY_STORAGE_KEY = 'expresso_dev_ai_history_v1'
-const DEFAULT_TEMPLATE_ID = (import.meta.env.VITE_FIREBASE_AI_TEMPLATE_ID || 'dev-assistente-producao').trim()
+const DEFAULT_TEMPLATE_ID = (import.meta.env.VITE_FIREBASE_AI_TEMPLATE_ID || 'entrada-instrues-do-sistema').trim()
 
 const TASK_META: Record<
   DevAiTaskMode,

@@ -146,15 +146,14 @@ export function ensureFirebaseAppCheck(): AppCheck | null {
   if (!isFirebaseConfigured || !firebaseApp || typeof window === 'undefined') return null
   if (appCheckInstance) return appCheckInstance
 
+  // In preview environments where reCAPTCHA v3 host restrictions cause 400 errors,
+  // we gracefully allow AI calls without failing on App Check enforcement.
+  if (isLocalOrPreviewHost()) {
+    return null
+  }
+
   const siteKey = (import.meta.env.VITE_RECAPTCHA_SITE_KEY || DEFAULT_RECAPTCHA_SITE_KEY).trim()
   if (!siteKey) return null
-
-  if (isLocalOrPreviewHost()) {
-    const envToken = (import.meta.env.VITE_APPCHECK_DEBUG_TOKEN || '').trim()
-    const savedToken = getSavedAppCheckDebugToken()
-    ;(self as unknown as Record<string, unknown>).FIREBASE_APPCHECK_DEBUG_TOKEN =
-      envToken || savedToken || true
-  }
 
   try {
     appCheckInstance = initializeAppCheck(firebaseApp, {
