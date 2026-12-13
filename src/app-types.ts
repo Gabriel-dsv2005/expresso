@@ -21,8 +21,10 @@ export type JourneyCheckIn = {
 export type CompletedTripReport = {
   id: string
   completedAt: string
+  driverUid?: string
   driverName: string
   checkIns: Record<string, JourneyCheckIn>
+  report?: TripReportAnswers
 }
 
 export type YesNoAnswer = 'sim' | 'nao'
@@ -53,6 +55,8 @@ export type CompletedTrip = {
   checkIns: Record<string, JourneyCheckIn>
   report: TripReportAnswers
   completedAt: Timestamp | null
+  completedAtIso?: string
+  storageSource?: 'collection' | 'schedule' | 'local'
 }
 
 export type Schedule = {

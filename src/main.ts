@@ -5,6 +5,7 @@ import type {
   ChatMessage,
   CheckInStatus,
   CompletedTrip,
+  CompletedTripReport,
   ConversationSummary,
   Journey,
   JourneyCheckIn,
@@ -55,6 +56,7 @@ import {
 
 const schedulesKey = 'expresso-horizonte-escalas'
 const accountsKey = 'expresso-horizonte-contas'
+const localCompletedTripsKey = 'expresso-horizonte-completed-trips-v1'
 const app = document.querySelector<HTMLDivElement>('#app')
 
 if (!app) throw new Error('Elemento principal da aplicação não encontrado.')
@@ -68,6 +70,8 @@ let isDeveloper = false
 let toastTimer: number | undefined
 let schedules: Schedule[] = []
 let completedTrips: CompletedTrip[] = []
+let localCompletedTrips: CompletedTrip[] = []
+let completedTripsRulesPending = false
 let activeView: 'available' | 'mine' | 'completed' | 'transit' | 'announcements' | 'chat' | 'admin' = 'available'
 let activeAdminPanel: 'schedules' | 'conversations' = 'schedules'
 let activeAdminScheduleTab: 'in-use' | 'free' | 'completed' = 'in-use'
@@ -270,19 +274,117 @@ function listenSchedules() {
   })
 }
 
+function isPermissionDeniedError(error: unknown): boolean {
+  if (!error || typeof error !== 'object') return false
+  const code = 'code' in error && typeof error.code === 'string' ? error.code : ''
+  const message = 'message' in error && typeof error.message === 'string' ? error.message : ''
+  return code === 'permission-denied' ||
+    code === 'firestore/permission-denied' ||
+    message.toLowerCase().includes('missing or insufficient permissions')
+}
+
+function loadLocalCompletedTrips(): CompletedTrip[] {
+  try {
+    const raw = localStorage.getItem(localCompletedTripsKey)
+    if (!raw) return []
+    const parsed: unknown = JSON.parse(raw)
+    if (!Array.isArray(parsed)) return []
+    return parsed
+      .filter((item): item is CompletedTrip => Boolean(item) && typeof item === 'object' && typeof (item as CompletedTrip).id === 'string')
+      .map((item) => ({ ...item, completedAt: null, storageSource: 'local' as const }))
+  } catch {
+    return []
+  }
+}
+
+function saveLocalCompletedTrips(trips: CompletedTrip[]) {
+  localCompletedTrips = trips
+  try {
+    localStorage.setItem(localCompletedTripsKey, JSON.stringify(trips.slice(0, 100)))
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+function tripTimestampMillis(trip: CompletedTrip): number {
+  if (trip.completedAt) return trip.completedAt.toMillis()
+  if (trip.completedAtIso) {
+    const parsed = Date.parse(trip.completedAtIso)
+    return Number.isFinite(parsed) ? parsed : 0
+  }
+  return 0
+}
+
+function getAllCompletedTrips(scope: 'mine' | 'team' = 'team'): CompletedTrip[] {
+  const onlyOwn = scope === 'mine' || !isAdmin
+  const byId = new Map<string, CompletedTrip>()
+
+  for (const trip of localCompletedTrips) {
+    if (!onlyOwn || trip.driverUid === currentUser?.uid) {
+      byId.set(trip.id, { ...trip, storageSource: 'local' })
+    }
+  }
+
+  for (const schedule of schedules) {
+    for (const report of schedule.completedReports) {
+      if (!report.report) continue
+      const ownerUid = report.driverUid ?? ''
+      if (onlyOwn && ownerUid !== currentUser?.uid) continue
+      byId.set(report.id, {
+        id: report.id,
+        scheduleId: schedule.id,
+        route: schedule.route,
+        company: schedule.company,
+        date: schedule.date,
+        time: schedule.time,
+        prefix: schedule.prefix,
+        notes: schedule.notes,
+        journeys: schedule.journeys,
+        driverUid: ownerUid,
+        driverName: report.driverName,
+        checkIns: report.checkIns,
+        report: report.report,
+        completedAt: null,
+        completedAtIso: report.completedAt,
+        storageSource: 'schedule',
+      })
+    }
+  }
+
+  for (const trip of completedTrips) {
+    if (onlyOwn && trip.driverUid !== currentUser?.uid) continue
+    byId.set(trip.id, { ...trip, storageSource: 'collection' })
+  }
+
+  return [...byId.values()]
+    .sort((left, right) => tripTimestampMillis(right) - tripTimestampMillis(left))
+    .slice(0, 100)
+}
+
 function listenCompletedTrips() {
   if (!currentUser) return
   unsubscribeCompletedTrips?.()
+  completedTripsRulesPending = false
+  localCompletedTrips = loadLocalCompletedTrips()
   const completedQuery = isAdmin
     ? query(collection(firestore, 'completedTrips'), orderBy('completedAt', 'desc'), limit(100))
     : query(collection(firestore, 'completedTrips'), where('driverUid', '==', currentUser.uid))
   unsubscribeCompletedTrips = onSnapshot(completedQuery, (snapshot) => {
+    completedTripsRulesPending = false
     completedTrips = snapshot.docs
       .map(getCompletedTrip)
       .sort((left, right) => (right.completedAt?.toMillis() ?? 0) - (left.completedAt?.toMillis() ?? 0))
       .slice(0, 100)
     render()
   }, (error) => {
+    if (isPermissionDeniedError(error)) {
+      completedTripsRulesPending = true
+      unsubscribeCompletedTrips?.()
+      unsubscribeCompletedTrips = null
+      console.warn('Coleção completedTrips aguardando publicação das regras; usando modo compatível em schedules.')
+      render()
+      return
+    }
     console.error('Não foi possível carregar as escalas concluídas.', error)
     showToast(`Erro ao carregar escalas concluídas: ${firebaseErrorMessage(error)}`)
   })
@@ -484,10 +586,27 @@ function evaluatePunctuality(scheduledTime: string, actualTime: string): { statu
   return { status: 'atrasado', diffMinutes }
 }
 
+function formatDurationMinutes(totalMinutes: number, long = false): string {
+  const abs = Math.abs(Math.trunc(totalMinutes))
+  if (abs < 60) {
+    return long ? `${abs} ${abs === 1 ? 'minuto' : 'minutos'}` : `${abs} min`
+  }
+  const hours = Math.floor(abs / 60)
+  const mins = abs % 60
+  if (long) {
+    const hourWord = hours === 1 ? 'hora' : 'horas'
+    if (mins === 0) return `${hours} ${hourWord}`
+    const minWord = mins === 1 ? 'minuto' : 'minutos'
+    return `${hours} ${hourWord} e ${mins} ${minWord}`
+  }
+  return mins === 0 ? `${hours}h` : `${hours}h ${String(mins).padStart(2, '0')}min`
+}
+
 function formatPunctualityLabel(status: CheckInStatus, diffMinutes: number): string {
   if (status === 'pontual') return 'Pontual'
-  if (status === 'adiantado') return `Adiantado (${Math.abs(diffMinutes)} min)`
-  return `Atrasado (+${diffMinutes} min)`
+  const formatted = formatDurationMinutes(diffMinutes)
+  if (status === 'adiantado') return `Adiantado (${formatted})`
+  return `Atrasado (+${formatted})`
 }
 
 function currentLocalTimeInput(): string {
@@ -504,8 +623,11 @@ function renderCompletedTripCard(trip: CompletedTrip, options: { showDriver: boo
   const pontualCount = entries.filter((item) => item.checkIn?.status === 'pontual').length
   const adiantadoCount = entries.filter((item) => item.checkIn?.status === 'adiantado').length
   const atrasadoCount = entries.filter((item) => item.checkIn?.status === 'atrasado').length
-  const completedWhen = trip.completedAt
-    ? new Intl.DateTimeFormat('pt-BR', { dateStyle: 'short', timeStyle: 'short' }).format(trip.completedAt.toDate())
+  const completedDate = trip.completedAt
+    ? trip.completedAt.toDate()
+    : (trip.completedAtIso ? new Date(trip.completedAtIso) : null)
+  const completedWhen = completedDate && !Number.isNaN(completedDate.getTime())
+    ? new Intl.DateTimeFormat('pt-BR', { dateStyle: 'short', timeStyle: 'short' }).format(completedDate)
     : 'Finalizada'
 
   const answerCard = (title: string, answer: YesNoAnswer, detail: string, isSafety = false) => {
@@ -586,29 +708,28 @@ function renderCompletedTripsView() {
   const countEl = document.querySelector<HTMLElement>('#completed-page-count')
   if (!list) return
 
+  const myCompleted = getAllCompletedTrips('mine')
   if (description) {
-    description.textContent = isAdmin
-      ? 'Acompanhe todas as viagens finalizadas pela equipe com relatórios completos e alertas de segurança.'
+    description.textContent = currentProfile
+      ? `Viagens finalizadas por ${currentProfile.displayName} com relatório completo e avaliação operacional.`
       : 'Suas viagens finalizadas com relatório completo e avaliação operacional.'
   }
   if (countEl) {
-    countEl.textContent = `${completedTrips.length} ${completedTrips.length === 1 ? 'viagem' : 'viagens'}`
+    countEl.textContent = `${myCompleted.length} ${myCompleted.length === 1 ? 'viagem' : 'viagens'}`
   }
 
-  if (completedTrips.length === 0) {
+  if (myCompleted.length === 0) {
     list.innerHTML = `
       <div class="empty-state">
         <span class="empty-icon">✓</span>
         <h3>Nenhuma escala concluída ainda</h3>
-        <p>${isAdmin
-          ? 'Quando os motoristas preencherem o relatório completo e finalizarem uma viagem, os registros aparecerão aqui.'
-          : 'Ao concluir todas as etapas da sua escala, clique em “Relatório completo” e depois em “Finalizar viagem”.'}</p>
+        <p>Ao concluir todas as etapas da sua escala em “Minhas escalas”, clique em “Relatório completo” e depois em “Finalizar viagem”.</p>
       </div>`
     return
   }
 
-  list.innerHTML = completedTrips
-    .map((trip) => renderCompletedTripCard(trip, { showDriver: true, canDelete: isAdmin }))
+  list.innerHTML = myCompleted
+    .map((trip) => renderCompletedTripCard(trip, { showDriver: false, canDelete: false }))
     .join('')
 }
 
@@ -620,6 +741,7 @@ function renderAdminSchedules() {
   )
   const inUseSchedules = sortSchedules(schedules.filter((schedule) => Boolean(schedule.assignedUid) && schedule.status !== 'completed'))
   const freeSchedules = sortSchedules(schedules.filter((schedule) => !schedule.assignedUid && schedule.status !== 'completed'))
+  const allCompleted = getAllCompletedTrips('team')
 
   const inUseButton = document.querySelector<HTMLButtonElement>('#admin-filter-in-use')
   const freeButton = document.querySelector<HTMLButtonElement>('#admin-filter-free')
@@ -633,7 +755,7 @@ function renderAdminSchedules() {
 
   if (inUseCountEl) inUseCountEl.textContent = String(inUseSchedules.length)
   if (freeCountEl) freeCountEl.textContent = String(freeSchedules.length)
-  if (completedCountEl) completedCountEl.textContent = String(completedTrips.length)
+  if (completedCountEl) completedCountEl.textContent = String(allCompleted.length)
   if (inUseButton) {
     inUseButton.classList.toggle('active', activeAdminScheduleTab === 'in-use')
     inUseButton.setAttribute('aria-selected', String(activeAdminScheduleTab === 'in-use'))
@@ -650,13 +772,13 @@ function renderAdminSchedules() {
   if (activeAdminScheduleTab === 'completed') {
     if (kickerEl) kickerEl.textContent = 'HISTÓRICO DE VIAGENS'
     if (titleEl) titleEl.textContent = 'Escalas concluídas pela equipe'
-    if (countEl) countEl.textContent = `${completedTrips.length} ${completedTrips.length === 1 ? 'viagem' : 'viagens'}`
+    if (countEl) countEl.textContent = `${allCompleted.length} ${allCompleted.length === 1 ? 'viagem' : 'viagens'}`
 
-    if (completedTrips.length === 0) {
+    if (allCompleted.length === 0) {
       list.innerHTML = '<div class="empty-state"><span class="empty-icon">✓</span><h3>Nenhuma escala concluída ainda</h3><p>Quando um motorista finalizar uma viagem com relatório completo, todos os detalhes aparecerão aqui.</p></div>'
       return
     }
-    list.innerHTML = completedTrips
+    list.innerHTML = allCompleted
       .map((trip) => renderCompletedTripCard(trip, { showDriver: true, canDelete: true }))
       .join('')
     return
@@ -862,6 +984,8 @@ async function activateUserSession(user: User, profile: UserProfile) {
     sessionReady = true
     schedules = []
     completedTrips = []
+    localCompletedTrips = loadLocalCompletedTrips()
+    completedTripsRulesPending = false
     selectedChatUid = null
     activeAdminPanel = 'schedules'
     activeAdminScheduleTab = 'in-use'
@@ -1097,7 +1221,7 @@ function render() {
 
   document.querySelector('#available-nav-count')!.textContent = String(available.length)
   document.querySelector('#mine-nav-count')!.textContent = String(mine.length)
-  document.querySelector('#completed-nav-count')!.textContent = String(completedTrips.length)
+  document.querySelector('#completed-nav-count')!.textContent = String(getAllCompletedTrips('mine').length)
   document.querySelector('#available-stat')!.textContent = String(available.length).padStart(2, '0')
   document.querySelector('#mine-stat')!.textContent = String(mine.length).padStart(2, '0')
   document.querySelector('#result-count')!.textContent = `${visibleSchedules.length} ${visibleSchedules.length === 1 ? 'escala' : 'escalas'}`
@@ -1747,29 +1871,98 @@ document.querySelector<HTMLFormElement>('#report-form')!.addEventListener('submi
   const finalizeButton = document.querySelector<HTMLButtonElement>('#finalize-trip-button')!
   finalizeButton.disabled = true
   void (async () => {
+    const completedAtIso = new Date().toISOString()
     try {
-      await addDoc(collection(firestore, 'completedTrips'), {
-        scheduleId: schedule.id,
-        route: schedule.route,
-        company: schedule.company,
-        date: schedule.date,
-        time: schedule.time,
-        prefix: schedule.prefix,
-        notes: schedule.notes,
-        journeys: schedule.journeys,
-        driverUid: currentUser.uid,
-        driverName: currentProfile.displayName,
-        checkIns: finalCheckIns,
-        report: answers,
-        completedAt: serverTimestamp(),
-      })
-      await updateDoc(doc(firestore, 'schedules', schedule.id), {
-        assignedUid: null,
-        assignedName: null,
-        checkIns: {},
-        completedReports: [],
-        status: 'completed',
-      })
+      let finalized = false
+      if (!completedTripsRulesPending) {
+        try {
+          await addDoc(collection(firestore, 'completedTrips'), {
+            scheduleId: schedule.id,
+            route: schedule.route,
+            company: schedule.company,
+            date: schedule.date,
+            time: schedule.time,
+            prefix: schedule.prefix,
+            notes: schedule.notes,
+            journeys: schedule.journeys,
+            driverUid: currentUser.uid,
+            driverName: currentProfile.displayName,
+            checkIns: finalCheckIns,
+            report: answers,
+            completedAt: serverTimestamp(),
+          })
+          await updateDoc(doc(firestore, 'schedules', schedule.id), {
+            assignedUid: null,
+            assignedName: null,
+            checkIns: {},
+            completedReports: [],
+            status: 'completed',
+          })
+          finalized = true
+        } catch (error) {
+          if (!isPermissionDeniedError(error)) throw error
+          completedTripsRulesPending = true
+        }
+      }
+
+      if (!finalized) {
+        const fallbackReportEntry: CompletedTripReport = {
+          id: crypto.randomUUID(),
+          completedAt: completedAtIso,
+          driverUid: currentUser.uid,
+          driverName: currentProfile.displayName,
+          checkIns: finalCheckIns,
+          report: answers,
+        }
+        const nextReports = [...schedule.completedReports, fallbackReportEntry]
+        try {
+          await updateDoc(doc(firestore, 'schedules', schedule.id), {
+            assignedUid: null,
+            assignedName: null,
+            checkIns: {},
+            completedReports: nextReports,
+            status: 'completed',
+          })
+        } catch (scheduleError) {
+          if (!isPermissionDeniedError(scheduleError)) throw scheduleError
+          try {
+            await updateDoc(doc(firestore, 'schedules', schedule.id), {
+              assignedUid: null,
+              assignedName: null,
+              checkIns: {},
+              completedReports: nextReports,
+            })
+          } catch (legacyError) {
+            if (!isPermissionDeniedError(legacyError)) throw legacyError
+            await updateDoc(doc(firestore, 'schedules', schedule.id), {
+              assignedUid: null,
+              assignedName: null,
+            })
+            saveLocalCompletedTrips([
+              {
+                id: fallbackReportEntry.id,
+                scheduleId: schedule.id,
+                route: schedule.route,
+                company: schedule.company,
+                date: schedule.date,
+                time: schedule.time,
+                prefix: schedule.prefix,
+                notes: schedule.notes,
+                journeys: schedule.journeys,
+                driverUid: currentUser.uid,
+                driverName: currentProfile.displayName,
+                checkIns: finalCheckIns,
+                report: answers,
+                completedAt: null,
+                completedAtIso,
+                storageSource: 'local',
+              },
+              ...localCompletedTrips,
+            ])
+          }
+        }
+      }
+
       reportDialog.close()
       activeView = 'completed'
       render()
@@ -1804,12 +1997,13 @@ function updateCheckInPreview() {
   const { status, diffMinutes } = evaluatePunctuality(journey.time, actualTime)
   const label = formatPunctualityLabel(status, diffMinutes)
   preview.className = `checkin-status-preview ${status}`
+  const durationText = formatDurationMinutes(diffMinutes, true)
   preview.innerHTML = `<strong>${escapeHtml(label)}</strong><span>${
     status === 'pontual'
       ? 'Saída exatamente no horário previsto.'
       : status === 'adiantado'
-        ? `Saída ${Math.abs(diffMinutes)} minuto(s) antes do horário previsto.`
-        : `Saída ${diffMinutes} minuto(s) após o horário previsto. Informe a justificativa abaixo.`
+        ? `Saída ${durationText} antes do horário previsto.`
+        : `Saída ${durationText} após o horário previsto. Informe a justificativa abaixo.`
   }</span>`
   const isLate = status === 'atrasado'
   justificationField.classList.remove('is-hidden')
@@ -2158,9 +2352,32 @@ document.querySelector<HTMLButtonElement>('#admin-filter-completed')!.addEventLi
 
 function deleteCompletedTripRecord(tripId: string) {
   if (!isAdmin) return
-  const trip = completedTrips.find((item) => item.id === tripId)
+  const trip = getAllCompletedTrips('team').find((item) => item.id === tripId)
   if (!trip) return
   if (!window.confirm(`Excluir o registro concluído "${trip.route}" de ${trip.driverName}? Esta ação não pode ser desfeita.`)) return
+
+  if (trip.storageSource === 'local') {
+    saveLocalCompletedTrips(localCompletedTrips.filter((item) => item.id !== trip.id))
+    render()
+    showToast('Registro de viagem concluída excluído.')
+    return
+  }
+
+  if (trip.storageSource === 'schedule') {
+    const schedule = schedules.find((item) => item.id === trip.scheduleId)
+    if (!schedule) return
+    const nextReports = schedule.completedReports.filter((item) => item.id !== trip.id)
+    void updateDoc(doc(firestore, 'schedules', schedule.id), {
+      completedReports: nextReports,
+    }).then(() => {
+      showToast('Registro de viagem concluída excluído.')
+    }).catch((error: unknown) => {
+      console.error('Não foi possível excluir a viagem concluída.', error)
+      showToast(`Não foi possível excluir o registro: ${firebaseErrorMessage(error)}`)
+    })
+    return
+  }
+
   void deleteDoc(doc(firestore, 'completedTrips', trip.id)).then(() => {
     showToast('Registro de viagem concluída excluído.')
   }).catch((error: unknown) => {
@@ -2259,6 +2476,8 @@ onAuthStateChanged(firebaseAuth, (user) => {
   isDeveloper = false
   schedules = []
   completedTrips = []
+  localCompletedTrips = []
+  completedTripsRulesPending = false
   setupUser = null
   activeView = 'available'
   teamProfiles = []

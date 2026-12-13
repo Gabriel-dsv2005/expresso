@@ -58,8 +58,10 @@ function parseCompletedReports(raw: unknown): CompletedTripReport[] {
     .map((item, index) => ({
       id: typeof item.id === 'string' && item.id ? item.id : `report-${index}`,
       completedAt: typeof item.completedAt === 'string' ? item.completedAt : '',
+      ...(typeof item.driverUid === 'string' && item.driverUid ? { driverUid: item.driverUid } : {}),
       driverName: typeof item.driverName === 'string' ? item.driverName : 'Motorista',
       checkIns: parseCheckInsMap(item.checkIns),
+      ...(item.report && typeof item.report === 'object' ? { report: parseReportAnswers(item.report) } : {}),
     }))
 }
 
