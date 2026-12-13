@@ -3,7 +3,7 @@ import { initializeAppCheck, ReCaptchaV3Provider, type AppCheck } from 'firebase
 import {
   getAI,
   getTemplateGenerativeModel,
-  GoogleAIBackend,
+  AgentPlatformBackend,
   type AI,
   type TemplateGenerativeModel,
 } from 'firebase/ai'
@@ -170,7 +170,7 @@ export function ensureFirebaseAppCheck(): AppCheck | null {
 export function getFirebaseTemplateModel(): TemplateGenerativeModel | null {
   if (!isFirebaseConfigured || !firebaseApp) return null
   if (!aiInstance) {
-    aiInstance = getAI(firebaseApp, { backend: new GoogleAIBackend() })
+    aiInstance = getAI(firebaseApp, { backend: new AgentPlatformBackend() })
   }
   return getTemplateGenerativeModel(aiInstance)
 }
