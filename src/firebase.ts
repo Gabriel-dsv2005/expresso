@@ -169,7 +169,6 @@ export function ensureFirebaseAppCheck(): AppCheck | null {
 
 export function getFirebaseTemplateModel(): TemplateGenerativeModel | null {
   if (!isFirebaseConfigured || !firebaseApp) return null
-  ensureFirebaseAppCheck()
   if (!aiInstance) {
     aiInstance = getAI(firebaseApp, { backend: new GoogleAIBackend() })
   }
