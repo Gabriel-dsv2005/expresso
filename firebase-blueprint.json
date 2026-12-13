@@ -1,0 +1,173 @@
+{
+  "entities": {
+    "Admin": {
+      "title": "Admin",
+      "description": "Administrator privilege marker document.",
+      "type": "object",
+      "properties": {
+        "role": { "type": "string", "description": "Role label" }
+      }
+    },
+    "Announcement": {
+      "title": "Announcement",
+      "description": "Developer update or product announcement.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "maxLength": 120 },
+        "markdown": { "type": "string", "maxLength": 20000 },
+        "imageUrl": { "type": "string", "maxLength": 2048 },
+        "imageAlt": { "type": "string", "maxLength": 200 },
+        "authorUid": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "markdown", "imageUrl", "imageAlt", "authorUid", "createdAt", "updatedAt"]
+    },
+    "Profile": {
+      "title": "Profile",
+      "description": "Private user profile with email.",
+      "type": "object",
+      "properties": {
+        "displayName": { "type": "string", "maxLength": 50 },
+        "email": { "type": "string" },
+        "photoURL": { "type": "string" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["displayName", "email", "updatedAt"]
+    },
+    "DirectoryEntry": {
+      "title": "DirectoryEntry",
+      "description": "Public team directory entry.",
+      "type": "object",
+      "properties": {
+        "displayName": { "type": "string", "maxLength": 50 },
+        "isAdmin": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["displayName", "isAdmin", "updatedAt"]
+    },
+    "Schedule": {
+      "title": "Schedule",
+      "description": "Bus driver shift schedule and optional journey check-ins.",
+      "type": "object",
+      "properties": {
+        "route": { "type": "string", "maxLength": 100 },
+        "company": { "type": "string", "maxLength": 60 },
+        "date": { "type": "string" },
+        "time": { "type": "string" },
+        "prefix": { "type": "string", "maxLength": 20 },
+        "notes": { "type": "string", "maxLength": 300 },
+        "journeys": { "type": "array" },
+        "createdBy": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "assignedUid": { "type": "string" },
+        "assignedName": { "type": "string" },
+        "status": { "type": "string", "enum": ["open", "completed"] }
+      },
+      "required": ["route", "company", "date", "time", "prefix", "notes", "journeys", "createdBy", "createdAt"]
+    },
+    "CompletedTrip": {
+      "title": "CompletedTrip",
+      "description": "Completed driver trip with punctuality and safety report.",
+      "type": "object",
+      "properties": {
+        "scheduleId": { "type": "string" },
+        "route": { "type": "string", "maxLength": 100 },
+        "company": { "type": "string", "maxLength": 60 },
+        "date": { "type": "string" },
+        "time": { "type": "string" },
+        "prefix": { "type": "string", "maxLength": 20 },
+        "notes": { "type": "string", "maxLength": 300 },
+        "journeys": { "type": "array" },
+        "driverUid": { "type": "string" },
+        "driverName": { "type": "string" },
+        "checkIns": { "type": "object" },
+        "report": { "type": "object" },
+        "completedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["scheduleId", "route", "company", "date", "time", "prefix", "notes", "journeys", "driverUid", "driverName", "checkIns", "report", "completedAt"]
+    },
+    "Conversation": {
+      "title": "Conversation",
+      "description": "Private 1-on-1 team conversation.",
+      "type": "object",
+      "properties": {
+        "participants": { "type": "array" },
+        "lastMessage": { "type": "string", "maxLength": 1000 },
+        "lastMessageAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["participants", "lastMessage", "lastMessageAt"]
+    },
+    "VisualProAccess": {
+      "title": "VisualProAccess",
+      "description": "Visual Pro theme entitlement per user (free for verified developers, lifetime via Stripe checkout for users).",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "plan": { "type": "string", "enum": ["developer", "lifetime"] },
+        "unlocked": { "type": "boolean" },
+        "activeTheme": { "type": "string", "enum": ["padrao", "led-terminal", "transcol-classico", "cockpit-noturno", "frota-es", "cyberpunk-vitoria"] },
+        "source": { "type": "string", "enum": ["developer-rule", "stripe-checkout"] },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "plan", "unlocked", "activeTheme", "source", "updatedAt"]
+    },
+    "SupportTicket": {
+      "title": "SupportTicket",
+      "description": "Customer support contact message and developer/admin reply.",
+      "type": "object",
+      "properties": {
+        "authorUid": { "type": "string" },
+        "authorName": { "type": "string", "maxLength": 60 },
+        "authorEmail": { "type": "string", "maxLength": 160 },
+        "subject": { "type": "string", "maxLength": 100 },
+        "message": { "type": "string", "maxLength": 1500 },
+        "status": { "type": "string", "enum": ["aberto", "em_analise", "respondido"] },
+        "adminReply": { "type": "string", "maxLength": 1500 },
+        "repliedBy": { "type": "string", "maxLength": 60 },
+        "repliedByUid": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["authorUid", "authorName", "authorEmail", "subject", "message", "status", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/admins/{uid}": {
+      "schema": { "$ref": "#/entities/Admin" },
+      "description": "Administrator privilege markers."
+    },
+    "/announcements/{announcementId}": {
+      "schema": { "$ref": "#/entities/Announcement" },
+      "description": "Developer update feed."
+    },
+    "/profiles/{uid}": {
+      "schema": { "$ref": "#/entities/Profile" },
+      "description": "Private user profiles."
+    },
+    "/directory/{uid}": {
+      "schema": { "$ref": "#/entities/DirectoryEntry" },
+      "description": "Public team directory."
+    },
+    "/schedules/{scheduleId}": {
+      "schema": { "$ref": "#/entities/Schedule" },
+      "description": "Schedules and check-ins."
+    },
+    "/completedTrips/{tripId}": {
+      "schema": { "$ref": "#/entities/CompletedTrip" },
+      "description": "Completed trip logs."
+    },
+    "/conversations/{conversationId}": {
+      "schema": { "$ref": "#/entities/Conversation" },
+      "description": "Private chats."
+    },
+    "/visualProAccess/{uid}": {
+      "schema": { "$ref": "#/entities/VisualProAccess" },
+      "description": "Visual Pro theme entitlements and saved theme."
+    },
+    "/supportTickets/{ticketId}": {
+      "schema": { "$ref": "#/entities/SupportTicket" },
+      "description": "Customer contact and support tickets."
+    }
+  }
+}

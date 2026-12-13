@@ -1,5 +1,6 @@
 export function createAppTemplate(prefixEntryCount: string, prefixCompanyCount: number): string {
   return `
+  <canvas id="visual-pro-canvas" class="visual-pro-canvas" aria-hidden="true"></canvas>
   <section class="auth-screen" id="auth-screen">
     <div class="auth-card">
       <a class="brand auth-brand" href="#" aria-label="Expresso Horizonte">
@@ -77,6 +78,14 @@ export function createAppTemplate(prefixEntryCount: string, prefixCompanyCount: 
       <button class="nav-link" data-view="chat" type="button">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11.5a7.5 7.5 0 0 1-7.5 7.5H5l1.2-3.1A7.5 7.5 0 1 1 20 11.5Z"/><path d="M8.5 11.5h.01m4 0h.01m4 0h.01"/></svg>
         Conversas privadas
+      </button>
+      <button class="nav-link" data-view="visual-pro" type="button">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 17.5h17L19 7.5l-4.5 4-2.5-5-2.5 5-4.5-4-1.5 10Z"/><path d="M4.5 20h15"/></svg>
+        Visual Pro <span class="nav-count visual-pro-badge" id="visual-pro-nav-badge">PRO</span>
+      </button>
+      <button class="nav-link" data-view="privacy" type="button">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 5 6v6c0 4.6 3 8.4 7 9.5 4-1.1 7-4.9 7-9.5V6l-7-3Z"/><path d="M9.5 12.2 11.2 14l3.5-3.8"/></svg>
+        Privacidade e Contato
       </button>
       <button class="nav-link is-hidden" id="admin-nav" data-view="admin" type="button">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19.5h16M6 17V9m6 8V5m6 12v-5M4 9l8-4 8 7"/></svg>
@@ -309,6 +318,27 @@ export function createAppTemplate(prefixEntryCount: string, prefixCompanyCount: 
         </div>
       </section>
     </div>
+
+    <div class="page-content is-hidden" id="visual-pro-page">
+      <div id="visual-pro-root"></div>
+    </div>
+
+    <div class="page-content is-hidden" id="privacy-page">
+      <div id="privacy-root"></div>
+    </div>
+
+    <footer class="app-global-footer" aria-label="Rodapé do Expresso Horizonte">
+      <div class="app-global-footer-brand">
+        <strong>Expresso Horizonte</strong>
+        <span>Gestão de escalas e diário de bordo · Mapa Transcol OMSI 2 · Produção 2026</span>
+      </div>
+      <nav class="app-global-footer-links" aria-label="Links institucionais">
+        <button type="button" class="footer-nav-link" data-footer-view="privacy" data-footer-anchor="privacy-policy-section">Política de Privacidade</button>
+        <button type="button" class="footer-nav-link" data-footer-view="privacy" data-footer-anchor="support-contact-section">Contato ao cliente</button>
+        <button type="button" class="footer-nav-link" data-footer-view="visual-pro">Visual Pro</button>
+        <a class="footer-nav-link" href="mailto:gabr.dsv.gabriel@gmail.com?subject=Contato%20Expresso%20Horizonte">gabr.dsv.gabriel@gmail.com</a>
+      </nav>
+    </footer>
   </main>
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 

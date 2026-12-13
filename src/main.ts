@@ -22,9 +22,11 @@ import { escapeHtml } from './html'
 import { initializeThemeToggle } from './theme'
 import { startUpdatePrompt } from './update-prompt'
 import { initializeTransitSearch } from './transit-search'
+import { initializeVisualPro } from './visual-pro'
+import { initializePrivacySupport } from './privacy-support'
 import { prefixCompanies, prefixEntries, type PrefixEntry } from './prefix-directory'
 import { normalizeSearch } from './search'
-import { DEVELOPER_UID } from './roles'
+import { isDeveloperAccount } from './roles'
 import {
   GoogleAuthProvider,
   addDoc,
@@ -72,7 +74,7 @@ let schedules: Schedule[] = []
 let completedTrips: CompletedTrip[] = []
 let localCompletedTrips: CompletedTrip[] = []
 let completedTripsRulesPending = false
-let activeView: 'available' | 'mine' | 'completed' | 'transit' | 'announcements' | 'chat' | 'admin' = 'available'
+let activeView: 'available' | 'mine' | 'completed' | 'transit' | 'announcements' | 'chat' | 'visual-pro' | 'privacy' | 'admin' = 'available'
 let activeAdminPanel: 'schedules' | 'conversations' = 'schedules'
 let activeAdminScheduleTab: 'in-use' | 'free' | 'completed' = 'in-use'
 let authMode: 'login' | 'signup' = 'login'
@@ -120,8 +122,10 @@ const prefixOptions = document.querySelector<HTMLDivElement>('#prefix-options')!
 const prefixToggle = document.querySelector<HTMLButtonElement>('#prefix-toggle')!
 const menuToggle = document.querySelector<HTMLButtonElement>('#menu-toggle')!
 const sidebarBackdrop = document.querySelector<HTMLButtonElement>('#sidebar-backdrop')!
-initializeThemeToggle()
+const visualPro = initializeVisualPro(showToast)
+initializeThemeToggle(() => visualPro.resetToDefaultIfPro())
 const announcements = initializeAnnouncements(showToast)
+const privacySupport = initializePrivacySupport(showToast)
 
 function setPrefixPickerOpen(open: boolean) {
   prefixOptions.hidden = !open
@@ -979,7 +983,7 @@ async function activateUserSession(user: User, profile: UserProfile) {
 
     currentUser = user
     currentProfile = profile
-    isDeveloper = user.uid === DEVELOPER_UID
+    isDeveloper = isDeveloperAccount(user)
     isAdmin = isDeveloper || adminDocument.exists()
     sessionReady = true
     schedules = []
@@ -1017,6 +1021,8 @@ async function activateUserSession(user: User, profile: UserProfile) {
     listenTeamDirectory()
     listenConversations()
     announcements.start(isDeveloper)
+    privacySupport.start(user, profile, isAdmin, isDeveloper)
+    void visualPro.syncSession(user.uid, isDeveloper)
     void setDoc(doc(firestore, 'directory', user.uid), {
       displayName: profile.displayName,
       isAdmin,
@@ -1234,6 +1240,8 @@ function render() {
   document.querySelector('#transit-page')!.classList.toggle('is-hidden', !isTransitView)
   document.querySelector('#announcements-page')!.classList.toggle('is-hidden', activeView !== 'announcements')
   document.querySelector('#chat-page')!.classList.toggle('is-hidden', activeView !== 'chat')
+  document.querySelector('#visual-pro-page')!.classList.toggle('is-hidden', activeView !== 'visual-pro')
+  document.querySelector('#privacy-page')!.classList.toggle('is-hidden', activeView !== 'privacy')
   document.querySelector('#admin-page')!.classList.toggle('is-hidden', activeView !== 'admin')
   document.querySelector<HTMLButtonElement>('#add-schedule')!.classList.toggle('is-hidden', !(isAvailableView && isAdmin))
   document.querySelector('#breadcrumb-current')!.textContent = ({
@@ -1243,11 +1251,21 @@ function render() {
     transit: 'Horários Transcol',
     announcements: 'Atualizações',
     chat: 'Conversas privadas',
+    'visual-pro': 'Visual Pro',
+    privacy: 'Privacidade e Contato',
     admin: 'Painel administrativo',
   })[activeView]
   document.querySelectorAll<HTMLButtonElement>('.nav-link').forEach((button) => {
     button.classList.toggle('active', button.dataset.view === activeView)
   })
+  if (activeView === 'visual-pro') {
+    visualPro.renderPage()
+    return
+  }
+  if (activeView === 'privacy') {
+    privacySupport.renderPage()
+    return
+  }
   if (activeView === 'completed') {
     renderCompletedTripsView()
     return
@@ -1370,7 +1388,7 @@ function render() {
 document.querySelectorAll<HTMLButtonElement>('.nav-link').forEach((button) => {
   button.addEventListener('click', () => {
     setMobileMenuOpen(false)
-    const nextView = button.dataset.view as 'available' | 'mine' | 'completed' | 'transit' | 'announcements' | 'chat' | 'admin'
+    const nextView = button.dataset.view as 'available' | 'mine' | 'completed' | 'transit' | 'announcements' | 'chat' | 'visual-pro' | 'privacy' | 'admin'
     if (nextView === 'admin' && !isAdmin) return
     if (nextView === activeView) return
     activeView = nextView
@@ -1385,6 +1403,22 @@ document.querySelectorAll<HTMLButtonElement>('.nav-link').forEach((button) => {
     }
     render()
     if (nextView === 'transit') void transitSearch.load()
+  })
+})
+
+document.querySelectorAll<HTMLButtonElement>('[data-footer-view]').forEach((button) => {
+  button.addEventListener('click', () => {
+    setMobileMenuOpen(false)
+    const nextView = button.dataset.footerView as 'privacy' | 'visual-pro' | undefined
+    if (!nextView) return
+    activeView = nextView
+    render()
+    const anchor = button.dataset.footerAnchor as 'privacy-policy-section' | 'support-contact-section' | undefined
+    if (nextView === 'privacy' && anchor) {
+      privacySupport.scrollToSection(anchor)
+    } else {
+      window.scrollTo({ top: 0, behavior: 'smooth' })
+    }
   })
 })
 
@@ -2489,6 +2523,8 @@ onAuthStateChanged(firebaseAuth, (user) => {
   selectedChatUid = null
   chatMessages = []
   announcements.stop()
+  privacySupport.stop()
+  void visualPro.syncSession(null, false)
   document.querySelector<HTMLTextAreaElement>('#driver-chat-input')!.disabled = true
   document.querySelector<HTMLButtonElement>('#driver-chat-form button[type="submit"]')!.disabled = true
   document.querySelector<HTMLTextAreaElement>('#admin-chat-input')!.disabled = true

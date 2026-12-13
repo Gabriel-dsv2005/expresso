@@ -1,6 +1,6 @@
 const themeStorageKey = 'expresso-horizonte-theme'
 
-export function initializeThemeToggle() {
+export function initializeThemeToggle(onToggle?: () => void) {
   const themeToggle = document.querySelector<HTMLButtonElement>('#theme-toggle')!
   const themeToggleLabel = document.querySelector<HTMLSpanElement>('#theme-toggle-label')!
 
@@ -27,5 +27,6 @@ export function initializeThemeToggle() {
   setDarkMode(darkModePreference, false)
   themeToggle.addEventListener('click', () => {
     setDarkMode(!document.body.classList.contains('dark-mode'))
+    onToggle?.()
   })
 }

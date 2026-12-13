@@ -2,12 +2,27 @@ rules_version = '2';
 
 service cloud.firestore {
   match /databases/{database}/documents {
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() > 0 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
     function signedIn() {
       return request.auth != null;
     }
 
     function isDeveloper() {
-      return signedIn() && request.auth.uid == 'qXTuHJhV2JXsSIFFenTI4MG2HDd2';
+      return signedIn()
+        && (
+          request.auth.uid == 'qXTuHJhV2JXsSIFFenTI4MG2HDd2'
+          || (
+            request.auth.token.email == 'gabr.dsv.gabriel@gmail.com'
+            && request.auth.token.email_verified == true
+          )
+        );
     }
 
     function isAdmin() {
@@ -29,12 +44,13 @@ service cloud.firestore {
         && data.displayName.size() > 0
         && data.displayName.size() <= 50
         && data.email is string
+        && data.email.size() <= 160
         && data.updatedAt == request.time
-        && (!('photoURL' in data) || data.photoURL is string);
+        && (!('photoURL' in data) || (data.photoURL is string && data.photoURL.size() <= 2048));
     }
 
     match /admins/{uid} {
-      allow read: if signedIn() && (request.auth.uid == uid || isAdmin());
+      allow read: if isValidId(uid) && signedIn() && (request.auth.uid == uid || isAdmin());
       allow write: if false;
     }
 
@@ -63,29 +79,35 @@ service cloud.firestore {
           && data.updatedAt == request.time;
       }
 
-      allow read: if signedIn();
-      allow create: if isDeveloper()
+      allow list: if signedIn();
+      allow get: if isValidId(announcementId) && signedIn();
+      allow create: if isValidId(announcementId)
+        && isDeveloper()
         && validAnnouncement(request.resource.data)
         && request.resource.data.createdAt == request.time;
-      allow update: if isDeveloper()
+      allow update: if isValidId(announcementId)
+        && isDeveloper()
         && validAnnouncement(request.resource.data)
         && request.resource.data.createdAt == resource.data.createdAt
         && request.resource.data.diff(resource.data).affectedKeys()
           .hasOnly(['title', 'markdown', 'imageUrl', 'imageAlt', 'updatedAt']);
-      allow delete: if isDeveloper();
+      allow delete: if isValidId(announcementId) && isDeveloper();
     }
 
     match /profiles/{uid} {
-      allow read: if signedIn() && (request.auth.uid == uid || isAdmin());
-      allow create, update: if signedIn()
+      allow read: if isValidId(uid) && signedIn() && (request.auth.uid == uid || isAdmin());
+      allow create, update: if isValidId(uid)
+        && signedIn()
         && request.auth.uid == uid
         && validProfile(request.resource.data);
       allow delete: if false;
     }
 
     match /directory/{uid} {
-      allow read: if signedIn();
-      allow create, update: if signedIn()
+      allow list: if signedIn();
+      allow get: if isValidId(uid) && signedIn();
+      allow create, update: if isValidId(uid)
+        && signedIn()
         && request.auth.uid == uid
         && request.resource.data.keys().hasOnly([
           'displayName', 'isAdmin', 'updatedAt'
@@ -100,8 +122,10 @@ service cloud.firestore {
     }
 
     match /schedules/{scheduleId} {
-      allow read: if signedIn();
-      allow create: if isAdmin()
+      allow list: if signedIn();
+      allow get: if isValidId(scheduleId) && signedIn();
+      allow create: if isValidId(scheduleId)
+        && isAdmin()
         && request.resource.data.keys().hasOnly([
           'route', 'company', 'date', 'time', 'prefix', 'notes',
           'journeys', 'createdBy', 'createdAt', 'assignedUid', 'assignedName',
@@ -126,7 +150,9 @@ service cloud.firestore {
         && request.resource.data.company is string
         && request.resource.data.company.size() <= 60
         && request.resource.data.date is string
+        && request.resource.data.date.size() <= 20
         && request.resource.data.time is string
+        && request.resource.data.time.size() <= 20
         && request.resource.data.prefix is string
         && request.resource.data.prefix.size() <= 20
         && request.resource.data.notes is string
@@ -141,7 +167,8 @@ service cloud.firestore {
         && (!('completedReports' in request.resource.data)
           || (request.resource.data.completedReports is list && request.resource.data.completedReports.size() == 0));
 
-      allow update: if isAdmin()
+      allow update: if isValidId(scheduleId) && (
+        isAdmin()
         || (signedIn()
           && (
             (resource.data.assignedUid == null
@@ -169,14 +196,19 @@ service cloud.firestore {
                 || (request.resource.data.checkIns is map && request.resource.data.checkIns.size() <= 30))
               && (!('completedReports' in request.resource.data)
                 || (request.resource.data.completedReports is list && request.resource.data.completedReports.size() <= 30)))
-          ));
-      allow delete: if isAdmin();
+          ))
+      );
+      allow delete: if isValidId(scheduleId) && isAdmin();
     }
 
     match /completedTrips/{tripId} {
-      allow read: if signedIn()
+      allow list: if signedIn()
         && (isAdmin() || resource.data.driverUid == request.auth.uid);
-      allow create: if signedIn()
+      allow get: if isValidId(tripId)
+        && signedIn()
+        && (isAdmin() || resource.data.driverUid == request.auth.uid);
+      allow create: if isValidId(tripId)
+        && signedIn()
         && request.resource.data.keys().hasOnly([
           'scheduleId', 'route', 'company', 'date', 'time', 'prefix', 'notes',
           'journeys', 'driverUid', 'driverName', 'checkIns', 'report', 'completedAt'
@@ -188,13 +220,16 @@ service cloud.firestore {
         && request.resource.data.driverUid == request.auth.uid
         && request.resource.data.driverName == profileName(request.auth.uid)
         && request.resource.data.scheduleId is string
+        && request.resource.data.scheduleId.size() <= 128
         && request.resource.data.route is string
         && request.resource.data.route.size() > 0
         && request.resource.data.route.size() <= 100
         && request.resource.data.company is string
         && request.resource.data.company.size() <= 60
         && request.resource.data.date is string
+        && request.resource.data.date.size() <= 20
         && request.resource.data.time is string
+        && request.resource.data.time.size() <= 20
         && request.resource.data.prefix is string
         && request.resource.data.prefix.size() <= 20
         && request.resource.data.notes is string
@@ -216,7 +251,99 @@ service cloud.firestore {
         && request.resource.data.report.hadDelays in ['sim', 'nao']
         && request.resource.data.report.safetyIssue in ['sim', 'nao']
         && request.resource.data.completedAt == request.time;
-      allow update, delete: if isAdmin();
+      allow update, delete: if isValidId(tripId) && isAdmin();
+    }
+
+    match /visualProAccess/{uid} {
+      function validVisualProAccess(data) {
+        return data.keys().hasOnly([
+            'uid', 'plan', 'unlocked', 'activeTheme', 'source', 'updatedAt'
+          ])
+          && data.keys().hasAll([
+            'uid', 'plan', 'unlocked', 'activeTheme', 'source', 'updatedAt'
+          ])
+          && data.uid == uid
+          && data.uid == request.auth.uid
+          && data.unlocked == true
+          && data.activeTheme is string
+          && data.activeTheme.size() <= 40
+          && data.activeTheme in [
+            'padrao', 'led-terminal', 'transcol-classico',
+            'cockpit-noturno', 'frota-es', 'cyberpunk-vitoria'
+          ]
+          && data.updatedAt == request.time
+          && (
+            (isDeveloper()
+              && data.plan == 'developer'
+              && data.source == 'developer-rule')
+            || (data.plan == 'lifetime'
+              && data.source == 'stripe-checkout')
+          );
+      }
+
+      allow get: if isValidId(uid) && signedIn() && (request.auth.uid == uid || isDeveloper());
+      allow list: if isDeveloper();
+      allow create, update: if isValidId(uid)
+        && signedIn()
+        && request.auth.uid == uid
+        && validVisualProAccess(request.resource.data);
+      allow delete: if isValidId(uid) && isDeveloper();
+    }
+
+    match /supportTickets/{ticketId} {
+      function validSupportTicketCreate(data) {
+        return data.keys().hasOnly([
+            'authorUid', 'authorName', 'authorEmail', 'subject',
+            'message', 'status', 'createdAt', 'updatedAt'
+          ])
+          && data.keys().hasAll([
+            'authorUid', 'authorName', 'authorEmail', 'subject',
+            'message', 'status', 'createdAt', 'updatedAt'
+          ])
+          && data.authorUid == request.auth.uid
+          && data.authorName is string
+          && data.authorName.size() > 0
+          && data.authorName.size() <= 60
+          && data.authorEmail is string
+          && data.authorEmail.size() <= 160
+          && data.subject is string
+          && data.subject.size() > 0
+          && data.subject.size() <= 100
+          && data.message is string
+          && data.message.size() >= 5
+          && data.message.size() <= 1500
+          && data.status == 'aberto'
+          && data.createdAt == request.time
+          && data.updatedAt == request.time;
+      }
+
+      function validSupportTicketReply(data, oldData) {
+        return data.keys().hasOnly([
+            'authorUid', 'authorName', 'authorEmail', 'subject',
+            'message', 'status', 'adminReply', 'repliedBy',
+            'repliedByUid', 'createdAt', 'updatedAt'
+          ])
+          && data.authorUid == oldData.authorUid
+          && data.authorName == oldData.authorName
+          && data.authorEmail == oldData.authorEmail
+          && data.subject == oldData.subject
+          && data.message == oldData.message
+          && data.createdAt == oldData.createdAt
+          && data.status in ['aberto', 'em_analise', 'respondido']
+          && (!('adminReply' in data) || (data.adminReply is string && data.adminReply.size() <= 1500))
+          && (!('repliedBy' in data) || (data.repliedBy is string && data.repliedBy.size() <= 60))
+          && (!('repliedByUid' in data) || data.repliedByUid == request.auth.uid)
+          && data.updatedAt == request.time
+          && data.diff(oldData).affectedKeys().hasOnly([
+            'status', 'adminReply', 'repliedBy', 'repliedByUid', 'updatedAt'
+          ]);
+      }
+
+      allow list: if signedIn() && (isAdmin() || resource.data.authorUid == request.auth.uid);
+      allow get: if isValidId(ticketId) && signedIn() && (isAdmin() || resource.data.authorUid == request.auth.uid);
+      allow create: if isValidId(ticketId) && signedIn() && validSupportTicketCreate(request.resource.data);
+      allow update: if isValidId(ticketId) && isAdmin() && validSupportTicketReply(request.resource.data, resource.data);
+      allow delete: if isValidId(ticketId) && (isDeveloper() || (signedIn() && resource.data.authorUid == request.auth.uid));
     }
 
     match /chats/{driverUid} {
