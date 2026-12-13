@@ -268,8 +268,12 @@ service cloud.firestore {
           && data.activeTheme is string
           && data.activeTheme.size() <= 40
           && data.activeTheme in [
-            'padrao', 'led-terminal', 'transcol-classico',
-            'cockpit-noturno', 'frota-es', 'cyberpunk-vitoria'
+            'padrao',
+            'led-terminal', 'cockpit-noturno', 'painel-itapemirim', 'telemetria-obd',
+            'transcol-classico', 'frota-es', 'terceira-ponte', 'convento-penha', 'praia-camburi',
+            'cyberpunk-vitoria', 'tokyo-expresso', 'aurora-boreal', 'meia-noite-amoled', 'vapor-rodovia',
+            'executivo-nordico', 'papel-jornal', 'azul-oceano-claro',
+            'garagem-diesel', 'floresta-atlantico', 'ouro-imperial'
           ]
           && data.updatedAt == request.time
           && (

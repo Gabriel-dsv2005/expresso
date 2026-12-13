@@ -33,7 +33,9 @@ interface SupportTicket {
   repliedBy: string
   repliedByUid: string
   createdAt: Timestamp | null
+  createdAtIso?: string
   updatedAt: Timestamp | null
+  storageSource?: 'cloud' | 'local'
 }
 
 export interface PrivacySupportController {
@@ -42,6 +44,8 @@ export interface PrivacySupportController {
   renderPage: () => void
   scrollToSection: (sectionId: 'privacy-policy-section' | 'support-contact-section') => void
 }
+
+const LOCAL_TICKETS_KEY = 'expresso-horizonte-support-tickets-v1'
 
 function asTicketStatus(value: unknown): TicketStatus {
   if (value === 'em_analise' || value === 'respondido') return value
@@ -54,6 +58,67 @@ function statusLabel(status: TicketStatus): string {
   return 'Aberto'
 }
 
+function isPermissionDeniedError(error: unknown): boolean {
+  if (!error || typeof error !== 'object') return false
+  const code = 'code' in error && typeof error.code === 'string' ? error.code : ''
+  const message = 'message' in error && typeof error.message === 'string' ? error.message : ''
+  return (
+    code === 'permission-denied' ||
+    code === 'firestore/permission-denied' ||
+    message.toLowerCase().includes('missing or insufficient permissions')
+  )
+}
+
+function loadLocalTickets(): SupportTicket[] {
+  try {
+    const raw = localStorage.getItem(LOCAL_TICKETS_KEY)
+    if (!raw) return []
+    const parsed: unknown = JSON.parse(raw)
+    if (!Array.isArray(parsed)) return []
+    return parsed
+      .filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === 'object')
+      .map((item) => ({
+        id: typeof item.id === 'string' ? item.id : crypto.randomUUID(),
+        authorUid: typeof item.authorUid === 'string' ? item.authorUid : '',
+        authorName: typeof item.authorName === 'string' ? item.authorName : 'Motorista',
+        authorEmail: typeof item.authorEmail === 'string' ? item.authorEmail : '',
+        subject: typeof item.subject === 'string' ? item.subject : 'Contato',
+        message: typeof item.message === 'string' ? item.message : '',
+        status: asTicketStatus(item.status),
+        adminReply: typeof item.adminReply === 'string' ? item.adminReply : '',
+        repliedBy: typeof item.repliedBy === 'string' ? item.repliedBy : '',
+        repliedByUid: typeof item.repliedByUid === 'string' ? item.repliedByUid : '',
+        createdAt: null,
+        createdAtIso: typeof item.createdAtIso === 'string' ? item.createdAtIso : undefined,
+        updatedAt: null,
+        storageSource: 'local' as const,
+      }))
+  } catch {
+    return []
+  }
+}
+
+function saveLocalTickets(items: SupportTicket[]) {
+  try {
+    const serializable = items.slice(0, 100).map((item) => ({
+      id: item.id,
+      authorUid: item.authorUid,
+      authorName: item.authorName,
+      authorEmail: item.authorEmail,
+      subject: item.subject,
+      message: item.message,
+      status: item.status,
+      adminReply: item.adminReply,
+      repliedBy: item.repliedBy,
+      repliedByUid: item.repliedByUid,
+      createdAtIso: item.createdAtIso ?? new Date().toISOString(),
+    }))
+    localStorage.setItem(LOCAL_TICKETS_KEY, JSON.stringify(serializable))
+  } catch {
+    // Ignore storage errors
+  }
+}
+
 export function initializePrivacySupport(
   showToast: (message: string) => void,
 ): PrivacySupportController {
@@ -61,7 +126,9 @@ export function initializePrivacySupport(
   let currentProfile: UserProfile | null = null
   let canModerateTickets = false
   let isDevUser = false
-  let tickets: SupportTicket[] = []
+  let cloudTickets: SupportTicket[] = []
+  let localTickets: SupportTicket[] = []
+  let ticketsRulesPending = false
   let loadingTickets = false
   let unsubscribeTickets: (() => void) | null = null
 
@@ -79,7 +146,34 @@ export function initializePrivacySupport(
       repliedByUid: typeof data.repliedByUid === 'string' ? data.repliedByUid : '',
       createdAt: (data.createdAt as Timestamp | null) ?? null,
       updatedAt: (data.updatedAt as Timestamp | null) ?? null,
+      storageSource: 'cloud',
     }
+  }
+
+  function ticketTimeMillis(ticket: SupportTicket): number {
+    if (ticket.createdAt) return ticket.createdAt.toMillis()
+    if (ticket.createdAtIso) {
+      const parsed = Date.parse(ticket.createdAtIso)
+      return Number.isFinite(parsed) ? parsed : 0
+    }
+    return 0
+  }
+
+  function getVisibleTickets(): SupportTicket[] {
+    const byId = new Map<string, SupportTicket>()
+    for (const item of localTickets) {
+      if (canModerateTickets || item.authorUid === currentUser?.uid) {
+        byId.set(item.id, item)
+      }
+    }
+    for (const item of cloudTickets) {
+      if (canModerateTickets || item.authorUid === currentUser?.uid) {
+        byId.set(item.id, item)
+      }
+    }
+    return [...byId.values()]
+      .sort((left, right) => ticketTimeMillis(right) - ticketTimeMillis(left))
+      .slice(0, 100)
   }
 
   function stop() {
@@ -89,7 +183,9 @@ export function initializePrivacySupport(
     currentProfile = null
     canModerateTickets = false
     isDevUser = false
-    tickets = []
+    cloudTickets = []
+    localTickets = []
+    ticketsRulesPending = false
     loadingTickets = false
   }
 
@@ -99,6 +195,9 @@ export function initializePrivacySupport(
     currentProfile = profile
     canModerateTickets = isAdmin || isDeveloper
     isDevUser = isDeveloper
+    ticketsRulesPending = false
+    localTickets = loadLocalTickets()
+    cloudTickets = []
     loadingTickets = true
 
     const ticketQuery = canModerateTickets
@@ -107,25 +206,70 @@ export function initializePrivacySupport(
 
     unsubscribeTickets = onSnapshot(ticketQuery, (snapshot) => {
       loadingTickets = false
-      tickets = snapshot.docs
+      ticketsRulesPending = false
+      cloudTickets = snapshot.docs
         .map((item) => mapTicket(item.id, item.data()))
         .sort((left, right) => (right.createdAt?.toMillis() ?? 0) - (left.createdAt?.toMillis() ?? 0))
         .slice(0, 100)
       renderPage()
     }, (error) => {
       loadingTickets = false
-      console.error('Não foi possível carregar os atendimentos ao cliente.', error)
+      if (isPermissionDeniedError(error)) {
+        ticketsRulesPending = true
+        unsubscribeTickets?.()
+        unsubscribeTickets = null
+        console.warn('Coleção supportTickets aguardando publicação das regras no Firestore; usando armazenamento local compatível.')
+        renderPage()
+        return
+      }
+      console.warn('Não foi possível sincronizar os atendimentos ao cliente.', error)
       renderPage()
     })
   }
 
-  function formatTimestamp(ts: Timestamp | null): string {
-    if (!ts) return 'Agora'
-    try {
-      return new Intl.DateTimeFormat('pt-BR', { dateStyle: 'short', timeStyle: 'short' }).format(ts.toDate())
-    } catch {
-      return 'Registrado'
+  function formatTimestamp(ticket: SupportTicket): string {
+    if (ticket.createdAt) {
+      try {
+        return new Intl.DateTimeFormat('pt-BR', { dateStyle: 'short', timeStyle: 'short' }).format(ticket.createdAt.toDate())
+      } catch {
+        return 'Registrado'
+      }
     }
+    if (ticket.createdAtIso) {
+      const date = new Date(ticket.createdAtIso)
+      if (!Number.isNaN(date.getTime())) {
+        return new Intl.DateTimeFormat('pt-BR', { dateStyle: 'short', timeStyle: 'short' }).format(date)
+      }
+    }
+    return 'Agora'
+  }
+
+  function createLocalTicket(payload: {
+    authorUid: string
+    authorName: string
+    authorEmail: string
+    subject: string
+    message: string
+  }) {
+    const newTicket: SupportTicket = {
+      id: `local-${crypto.randomUUID()}`,
+      authorUid: payload.authorUid,
+      authorName: payload.authorName,
+      authorEmail: payload.authorEmail,
+      subject: payload.subject,
+      message: payload.message,
+      status: 'aberto',
+      adminReply: '',
+      repliedBy: '',
+      repliedByUid: '',
+      createdAt: null,
+      createdAtIso: new Date().toISOString(),
+      updatedAt: null,
+      storageSource: 'local',
+    }
+    localTickets = [newTicket, ...localTickets]
+    saveLocalTickets(localTickets)
+    renderPage()
   }
 
   function renderPage() {
@@ -134,6 +278,7 @@ export function initializePrivacySupport(
 
     const defaultName = currentProfile?.displayName ?? ''
     const defaultEmail = currentUser?.email ?? ''
+    const tickets = getVisibleTickets()
 
     const ticketsHtml = loadingTickets
       ? '<div class="chat-empty">Carregando seus chamados de atendimento...</div>'
@@ -146,7 +291,7 @@ export function initializePrivacySupport(
         : tickets.map((ticket) => {
           const canDelete = isDevUser || (currentUser !== null && ticket.authorUid === currentUser.uid)
           const replySection = canModerateTickets
-            ? `<form class="ticket-reply-form" data-ticket-reply-form="${escapeHtml(ticket.id)}">
+            ? `<form class="ticket-reply-form" data-ticket-reply-form="${escapeHtml(ticket.id)}" data-ticket-source="${escapeHtml(ticket.storageSource ?? 'cloud')}">
                 <div class="ticket-reply-controls">
                   <label class="form-field">
                     <span class="form-field-label">Status</span>
@@ -163,7 +308,7 @@ export function initializePrivacySupport(
                 </label>
                 <div class="ticket-card-actions">
                   <button type="submit" class="primary-button">Salvar resposta</button>
-                  ${canDelete ? `<button type="button" class="admin-delete-button" data-delete-ticket="${escapeHtml(ticket.id)}">Excluir</button>` : ''}
+                  ${canDelete ? `<button type="button" class="admin-delete-button" data-delete-ticket="${escapeHtml(ticket.id)}" data-ticket-source="${escapeHtml(ticket.storageSource ?? 'cloud')}">Excluir</button>` : ''}
                 </div>
               </form>`
             : `${ticket.adminReply
@@ -174,7 +319,7 @@ export function initializePrivacySupport(
                 : ''}
               ${canDelete
                 ? `<div class="ticket-card-actions">
-                    <button type="button" class="admin-delete-button" data-delete-ticket="${escapeHtml(ticket.id)}">Excluir chamado</button>
+                    <button type="button" class="admin-delete-button" data-delete-ticket="${escapeHtml(ticket.id)}" data-ticket-source="${escapeHtml(ticket.storageSource ?? 'cloud')}">Excluir chamado</button>
                   </div>`
                 : ''}`
 
@@ -182,7 +327,7 @@ export function initializePrivacySupport(
             <article class="support-ticket-card">
               <div class="support-ticket-head">
                 <div>
-                  <span class="section-kicker">${escapeHtml(formatTimestamp(ticket.createdAt))}</span>
+                  <span class="section-kicker">${escapeHtml(formatTimestamp(ticket))}</span>
                   <h3>${escapeHtml(ticket.subject)}</h3>
                   <p class="support-ticket-author">
                     ${escapeHtml(ticket.authorName)}${ticket.authorEmail ? ` · ${escapeHtml(ticket.authorEmail)}` : ''}
@@ -247,6 +392,14 @@ export function initializePrivacySupport(
           <span class="transit-result-count">${tickets.length} ${tickets.length === 1 ? 'chamado' : 'chamados'}</span>
         </div>
 
+        ${
+          ticketsRulesPending
+            ? `<div class="support-rules-notice" role="status">
+                <strong>Sincronização em nuvem aguardando publicação das regras do Firestore:</strong> os chamados enviados agora ficam salvos localmente neste navegador. Para sincronizar na nuvem, publique <code>firestore.rules</code> no projeto Firebase ou use o e-mail direto <strong>${escapeHtml(DEVELOPER_EMAIL)}</strong>.
+              </div>`
+            : ''
+        }
+
         <div class="support-layout">
           <form class="support-panel support-ticket-form" id="support-ticket-form">
             <div>
@@ -304,6 +457,7 @@ export function initializePrivacySupport(
         showToast('Entre na sua conta para enviar um chamado.')
         return
       }
+      const authorUid = currentUser.uid
       const authorName = (root.querySelector<HTMLInputElement>('#support-name')?.value ?? '').trim()
       const authorEmail = (root.querySelector<HTMLInputElement>('#support-email')?.value ?? '').trim()
       const subject = (root.querySelector<HTMLInputElement>('#support-subject')?.value ?? '').trim()
@@ -322,11 +476,27 @@ export function initializePrivacySupport(
         return
       }
 
+      if (ticketsRulesPending) {
+        createLocalTicket({
+          authorUid,
+          authorName,
+          authorEmail: authorEmail.slice(0, 160),
+          subject,
+          message,
+        })
+        const subjectEl = root.querySelector<HTMLInputElement>('#support-subject')
+        const messageEl = root.querySelector<HTMLTextAreaElement>('#support-message')
+        if (subjectEl) subjectEl.value = ''
+        if (messageEl) messageEl.value = ''
+        showToast('Chamado salvo neste navegador. Publique firestore.rules para sincronizar na nuvem.')
+        return
+      }
+
       const submitBtn = root.querySelector<HTMLButtonElement>('#support-submit-button')
       if (submitBtn) submitBtn.disabled = true
 
       void addDoc(collection(firestore, 'supportTickets'), {
-        authorUid: currentUser.uid,
+        authorUid,
         authorName,
         authorEmail: authorEmail.slice(0, 160),
         subject,
@@ -341,7 +511,23 @@ export function initializePrivacySupport(
         if (subjectEl) subjectEl.value = ''
         if (messageEl) messageEl.value = ''
       }).catch((error: unknown) => {
-        console.error('Não foi possível enviar o chamado.', error)
+        if (isPermissionDeniedError(error)) {
+          ticketsRulesPending = true
+          createLocalTicket({
+            authorUid,
+            authorName,
+            authorEmail: authorEmail.slice(0, 160),
+            subject,
+            message,
+          })
+          const subjectEl = root.querySelector<HTMLInputElement>('#support-subject')
+          const messageEl = root.querySelector<HTMLTextAreaElement>('#support-message')
+          if (subjectEl) subjectEl.value = ''
+          if (messageEl) messageEl.value = ''
+          showToast('Chamado salvo localmente (aguardando publicação de firestore.rules).')
+          return
+        }
+        console.warn('Não foi possível enviar o chamado.', error)
         showToast(`Não foi possível enviar: ${firebaseErrorMessage(error)}`)
       }).finally(() => {
         if (submitBtn) submitBtn.disabled = false
@@ -353,25 +539,40 @@ export function initializePrivacySupport(
         event.preventDefault()
         if (!currentUser || !canModerateTickets) return
         const ticketId = replyForm.dataset.ticketReplyForm
+        const source = replyForm.dataset.ticketSource
         if (!ticketId) return
 
         const statusSelect = replyForm.querySelector<HTMLSelectElement>('select[name="status"]')
         const replyTextarea = replyForm.querySelector<HTMLTextAreaElement>('textarea[name="adminReply"]')
         const status = asTicketStatus(statusSelect?.value)
         const adminReply = (replyTextarea?.value ?? '').trim().slice(0, 1500)
+        const repliedBy = (currentProfile?.displayName || 'Equipe').slice(0, 60)
+
+        if (source === 'local' || ticketsRulesPending) {
+          localTickets = localTickets.map((item) =>
+            item.id === ticketId
+              ? { ...item, status, adminReply, repliedBy, repliedByUid: currentUser!.uid }
+              : item,
+          )
+          saveLocalTickets(localTickets)
+          renderPage()
+          showToast('Resposta salva localmente.')
+          return
+        }
+
         const submitBtn = replyForm.querySelector<HTMLButtonElement>('button[type="submit"]')
         if (submitBtn) submitBtn.disabled = true
 
         void updateDoc(doc(firestore, 'supportTickets', ticketId), {
           status,
           adminReply,
-          repliedBy: (currentProfile?.displayName || 'Equipe').slice(0, 60),
+          repliedBy,
           repliedByUid: currentUser.uid,
           updatedAt: serverTimestamp(),
         }).then(() => {
           showToast('Resposta e status do chamado atualizados.')
         }).catch((error: unknown) => {
-          console.error('Não foi possível atualizar o chamado.', error)
+          console.warn('Não foi possível atualizar o chamado.', error)
           showToast(`Erro ao atualizar chamado: ${firebaseErrorMessage(error)}`)
         }).finally(() => {
           if (submitBtn) submitBtn.disabled = false
@@ -382,13 +583,23 @@ export function initializePrivacySupport(
     root.querySelectorAll<HTMLButtonElement>('[data-delete-ticket]').forEach((deleteBtn) => {
       deleteBtn.addEventListener('click', () => {
         const ticketId = deleteBtn.dataset.deleteTicket
+        const source = deleteBtn.dataset.ticketSource
         if (!ticketId) return
         if (!window.confirm('Excluir este chamado de atendimento?')) return
+
+        if (source === 'local' || ticketsRulesPending) {
+          localTickets = localTickets.filter((item) => item.id !== ticketId)
+          saveLocalTickets(localTickets)
+          renderPage()
+          showToast('Chamado excluído.')
+          return
+        }
+
         deleteBtn.disabled = true
         void deleteDoc(doc(firestore, 'supportTickets', ticketId)).then(() => {
           showToast('Chamado excluído.')
         }).catch((error: unknown) => {
-          console.error('Não foi possível excluir o chamado.', error)
+          console.warn('Não foi possível excluir o chamado.', error)
           showToast(`Não foi possível excluir: ${firebaseErrorMessage(error)}`)
           deleteBtn.disabled = false
         })
