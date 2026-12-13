@@ -294,10 +294,41 @@ export async function runDevTemplatePrompt(
     } catch (error) {
       lastError = error
       const msg = error instanceof Error ? error.message.toLowerCase() : String(error).toLowerCase()
-      // If it's not a not-found / template error, throw immediately (e.g. App Check or quota)
-      if (!msg.includes('not found') && !msg.includes('404') && !msg.includes('template')) {
+      // If it's not a not-found / template / 401 error, throw immediately
+      if (!msg.includes('not found') && !msg.includes('404') && !msg.includes('template') && !msg.includes('401') && !msg.includes('unauthorized')) {
         throw new Error(formatAiError(error, templateId))
       }
+    }
+  }
+
+  // Fallback: direct Gemini API REST call using VITE_FIREBASE_API_KEY (or Gemini API key)
+  const apiKey = import.meta.env.VITE_FIREBASE_API_KEY
+  if (apiKey) {
+    try {
+      const promptText = `Tarefa: ${tarefa}\nEntrada: ${entrada}\nResponda estritamente conforme o esperado (JSON para escala ou Markdown para atualização).`
+      const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${apiKey}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          contents: [{ parts: [{ text: promptText }] }],
+          systemInstruction: {
+            parts: [{ text: 'Você é um assistente interno de produção do sistema Expresso Horizonte. Nunca converse como chatbot. Responda em português do Brasil apenas com o resultado final.' }]
+          }
+        })
+      })
+      if (res.ok) {
+        const data = await res.json() as any
+        const candidateText = data?.candidates?.[0]?.content?.parts?.[0]?.text
+        if (candidateText) {
+          return {
+            text: candidateText,
+            usage: null,
+            templateId: 'direto-gemini-fallback',
+          }
+        }
+      }
+    } catch (fallbackErr) {
+      console.warn('Fallback direto para Gemini API falhou:', fallbackErr)
     }
   }
 
