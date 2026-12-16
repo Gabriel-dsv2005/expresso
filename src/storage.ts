@@ -7,7 +7,6 @@ export type AppView =
   | 'transit'
   | 'announcements'
   | 'chat'
-  | 'workspace'
   | 'visual-pro'
   | 'privacy'
   | 'admin'
@@ -38,8 +37,8 @@ export interface ScheduleDraft {
 export interface SessionUiState {
   activeView: AppView
   editingScheduleId: string | null
-  activeAdminPanel: 'schedules' | 'conversations'
-  activeAdminScheduleTab: 'in-use' | 'free' | 'completed'
+  activeAdminPanel: 'schedules' | 'conversations' | 'dev-drive'
+  activeAdminScheduleTab: 'in-use' | 'free' | 'completed' | 'proofs'
   searchFilters: ScheduleSearchFilters
 }
 
@@ -201,7 +200,6 @@ const VALID_VIEWS = new Set<AppView>([
   'transit',
   'announcements',
   'chat',
-  'workspace',
   'visual-pro',
   'privacy',
   'admin',
@@ -223,13 +221,18 @@ export function loadSessionUiState(): Partial<SessionUiState> | null {
   if (typeof parsed.editingScheduleId === 'string' || parsed.editingScheduleId === null) {
     result.editingScheduleId = parsed.editingScheduleId
   }
-  if (parsed.activeAdminPanel === 'schedules' || parsed.activeAdminPanel === 'conversations') {
+  if (
+    parsed.activeAdminPanel === 'schedules' ||
+    parsed.activeAdminPanel === 'conversations' ||
+    parsed.activeAdminPanel === 'dev-drive'
+  ) {
     result.activeAdminPanel = parsed.activeAdminPanel
   }
   if (
     parsed.activeAdminScheduleTab === 'in-use' ||
     parsed.activeAdminScheduleTab === 'free' ||
-    parsed.activeAdminScheduleTab === 'completed'
+    parsed.activeAdminScheduleTab === 'completed' ||
+    parsed.activeAdminScheduleTab === 'proofs'
   ) {
     result.activeAdminScheduleTab = parsed.activeAdminScheduleTab
   }

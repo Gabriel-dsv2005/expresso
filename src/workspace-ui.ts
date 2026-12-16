@@ -1,38 +1,23 @@
 import {
-  MIME_GOOGLE_DOC,
-  MIME_GOOGLE_SHEET,
   DriveQuotaInsufficientError,
   WorkspaceAuthError,
-  appendRowsToSheet,
-  appendToOperationalDoc,
   confirmWorkspaceAction,
   connectGoogleWorkspace,
-  createControlSpreadsheet,
-  createOperationalDoc,
   createSharedFolderInOwnDrive,
   deletePersonalDriveFile,
   formatBytes,
-  getDocContent,
   getDriveStorageInfo,
-  getSheetValues,
-  getSpreadsheetMetadata,
   hasGoogleWorkspaceToken,
-  listWorkspaceFiles,
   onWorkspaceTokenChange,
   uploadProofToPersonalDrive,
   type DriveStorageInfo,
-  type SpreadsheetMetadata,
-  type WorkspaceFileItem,
 } from './google-workspace'
 import type {
-  CompletedTrip,
   PhotoHostingMode,
-  Schedule,
   SharedDriveConfig,
   TripProof,
   UserProfile,
 } from './app-types'
-import { formatDate } from './date-format'
 import { uploadProofToSharedDrive as bridgeUploadProof } from './drive-upload'
 import {
   addDoc,
@@ -51,16 +36,10 @@ import {
 import { firebaseErrorMessage } from './firebase-errors'
 import { getSharedDriveConfig, getTripProof } from './firestore-mappers'
 import { escapeHtml } from './html'
-import {
-  getNotificationPermission,
-  isNotificationsEnabled,
-  requestSystemNotificationPermission,
-  setNotificationsEnabled,
-} from './notifications'
 
-export interface WorkspaceDataContext {
-  getSchedules: () => Schedule[]
-  getCompletedTrips: () => CompletedTrip[]
+export interface WorkspaceCallbacks {
+  onProofsChange?: () => void
+  onTokenStateChange?: () => void
 }
 
 export type ProofHostingPreference = 'auto' | 'own-drive' | 'shared-drive'
@@ -91,13 +70,12 @@ const ALLOWED_IMAGE_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp', 'i
 
 export function initializeWorkspace(
   showToast: (message: string) => void,
-  context: WorkspaceDataContext,
+  callbacks: WorkspaceCallbacks = {},
 ) {
   let currentUser: User | null = null
   let currentProfile: UserProfile | null = null
   let isAdmin = false
   let isDeveloper = false
-  let proofFilter: 'all' | 'mine' | 'own-drive' | 'shared-drive' = 'all'
 
   let sharedConfig: SharedDriveConfig = loadLocalSharedConfig()
   let cloudProofs: TripProof[] = []
@@ -108,19 +86,6 @@ export function initializeWorkspace(
   let storageInfo: DriveStorageInfo | null = null
   let storageLoading = false
   let storageError = ''
-
-  let docFiles: WorkspaceFileItem[] = []
-  let docsLoading = false
-  let docsError = ''
-  let activeDoc: { documentId: string; title: string; text: string; webViewLink: string } | null = null
-
-  let sheetFiles: WorkspaceFileItem[] = []
-  let sheetsLoading = false
-  let sheetsError = ''
-  let activeSpreadsheet: SpreadsheetMetadata | null = null
-  let activeSheetTab = ''
-  let activeSheetRows: string[][] = []
-  let sheetValuesLoading = false
 
   let unsubProofs: (() => void) | null = null
   let unsubConfig: (() => void) | null = null
@@ -167,7 +132,7 @@ export function initializeWorkspace(
           appsScriptUrl: (import.meta.env.VITE_GOOGLE_APPS_SCRIPT_URL || '').trim(),
           sharedFolderId: '',
           sharedFolderUrl: '',
-          ownerName: 'Gabriel (Administração)',
+          ownerName: 'Gabriel (Desenvolvimento)',
         }
       }
       const parsed = JSON.parse(raw) as Partial<SharedDriveConfig>
@@ -176,7 +141,7 @@ export function initializeWorkspace(
         appsScriptUrl: typeof parsed.appsScriptUrl === 'string' ? parsed.appsScriptUrl : '',
         sharedFolderId: typeof parsed.sharedFolderId === 'string' ? parsed.sharedFolderId : '',
         sharedFolderUrl: typeof parsed.sharedFolderUrl === 'string' ? parsed.sharedFolderUrl : '',
-        ownerName: typeof parsed.ownerName === 'string' && parsed.ownerName ? parsed.ownerName : 'Gabriel (Administração)',
+        ownerName: typeof parsed.ownerName === 'string' && parsed.ownerName ? parsed.ownerName : 'Gabriel (Desenvolvimento)',
       }
     } catch {
       return {
@@ -184,7 +149,7 @@ export function initializeWorkspace(
         appsScriptUrl: (import.meta.env.VITE_GOOGLE_APPS_SCRIPT_URL || '').trim(),
         sharedFolderId: '',
         sharedFolderUrl: '',
-        ownerName: 'Gabriel (Administração)',
+        ownerName: 'Gabriel (Desenvolvimento)',
       }
     }
   }
@@ -212,23 +177,28 @@ export function initializeWorkspace(
     })
   }
 
+  function getProofsForSchedule(scheduleId: string): TripProof[] {
+    if (!scheduleId) return []
+    return getAllProofs().filter((p) => p.scheduleId === scheduleId)
+  }
+
   function listenWorkspaceData() {
     unsubProofs?.()
     unsubConfig?.()
     proofsRulesPending = false
     sharedConfigRulesPending = false
 
-    const proofsQuery = query(collection(firestore, 'tripProofs'), orderBy('createdAt', 'desc'), limit(100))
+    const proofsQuery = query(collection(firestore, 'tripProofs'), orderBy('createdAt', 'desc'), limit(120))
     unsubProofs = onSnapshot(proofsQuery, (snapshot) => {
       proofsRulesPending = false
       cloudProofs = snapshot.docs.map(getTripProof)
-      renderPage()
+      callbacks.onProofsChange?.()
     }, (error) => {
       if (isPermissionDenied(error)) {
         proofsRulesPending = true
         unsubProofs?.()
         unsubProofs = null
-        renderPage()
+        callbacks.onProofsChange?.()
         return
       }
       console.error('Erro ao carregar comprovantes:', error)
@@ -241,28 +211,29 @@ export function initializeWorkspace(
         sharedConfig = getSharedDriveConfig(configDoc.data())
         saveLocalSharedConfig(sharedConfig)
       }
-      renderPage()
+      renderDevDrivePanel()
+      callbacks.onProofsChange?.()
     }, (error) => {
       if (isPermissionDenied(error)) {
         sharedConfigRulesPending = true
         unsubConfig?.()
         unsubConfig = null
-        renderPage()
+        renderDevDrivePanel()
         return
       }
       console.error('Erro ao carregar configuração de Drive compartilhado:', error)
     })
   }
 
-  async function refreshDriveQuotaAndLists() {
+  async function refreshDriveQuota() {
     if (!hasGoogleWorkspaceToken(currentUser?.uid)) {
       storageInfo = null
-      renderPage()
+      renderDevDrivePanel()
       return
     }
     storageLoading = true
     storageError = ''
-    renderPage()
+    renderDevDrivePanel()
     try {
       storageInfo = await getDriveStorageInfo()
     } catch (error) {
@@ -270,20 +241,23 @@ export function initializeWorkspace(
       storageInfo = null
     } finally {
       storageLoading = false
-      renderPage()
+      renderDevDrivePanel()
     }
   }
 
-  async function handleConnectGoogle() {
+  async function connectPersonalDrive(): Promise<boolean> {
     try {
       await connectGoogleWorkspace()
-      showToast('Google Workspace conectado com sucesso!')
-      await refreshDriveQuotaAndLists()
+      showToast('Google Drive autorizado com sucesso para esta sessão!')
+      await refreshDriveQuota()
+      callbacks.onTokenStateChange?.()
+      return hasGoogleWorkspaceToken(currentUser?.uid)
     } catch (error) {
       if (!(error instanceof WorkspaceAuthError)) {
-        console.error('Erro ao conectar Google Workspace:', error)
+        console.error('Erro ao autorizar Google Drive:', error)
       }
       showToast(error instanceof Error ? error.message : firebaseErrorMessage(error))
+      return false
     }
   }
 
@@ -342,7 +316,7 @@ export function initializeWorkspace(
       storageSource: 'local',
     }
     saveLocalProofs([localRecord, ...localProofs])
-    renderPage()
+    callbacks.onProofsChange?.()
     return id
   }
 
@@ -362,14 +336,14 @@ export function initializeWorkspace(
     const ownConnected = hasGoogleWorkspaceToken(currentUser.uid)
     const scriptUrl = getEffectiveAppsScriptUrl()
     const sharedAvailable = Boolean(scriptUrl) && sharedConfig.enabled !== false
-    const ownerLabel = sharedConfig.ownerName || 'Administração'
+    const ownerLabel = sharedConfig.ownerName || 'Desenvolvimento'
     const route = (input.route ?? '').trim()
     const prefix = (input.prefix ?? '').trim()
 
     const useSharedDrive = async (reasonLabel: string): Promise<UploadedProofResult | null> => {
       if (!sharedAvailable) {
         throw new Error(
-          'O Drive compartilhado da administração ainda não foi configurado. Conecte seu próprio Google Drive ou peça a um administrador para configurar o Apps Script em "Drive, Docs & Sheets".',
+          'O Drive reserva ainda não está configurado. Clique em "Conectar meu Drive" para enviar pelo seu próprio Google Drive ou avise o desenvolvedor.',
         )
       }
       const confirmed = await confirmWorkspaceAction({
@@ -379,7 +353,7 @@ export function initializeWorkspace(
           `Arquivo: ${file.name} (${formatBytes(file.size)})`,
           route ? `Linha: ${route}` : 'Linha: não informada',
           prefix ? `Carro/Prefixo: ${prefix}` : 'Carro/Prefixo: não informado',
-          `Destino: Google Drive compartilhado de ${ownerLabel}`,
+          `Destino: Google Drive reserva (${ownerLabel})`,
         ],
         confirmLabel: 'Enviar para Drive compartilhado',
       })
@@ -398,6 +372,7 @@ export function initializeWorkspace(
         hostingMode: 'shared-drive',
         hostOwnerName: ownerLabel,
       })
+      callbacks.onProofsChange?.()
       return {
         proofId,
         imageUrl: result.imageUrl,
@@ -412,8 +387,8 @@ export function initializeWorkspace(
     }
 
     if (preferred === 'own-drive' && !ownConnected) {
-      await handleConnectGoogle()
-      if (!hasGoogleWorkspaceToken(currentUser.uid)) {
+      const ok = await connectPersonalDrive()
+      if (!ok || !hasGoogleWorkspaceToken(currentUser.uid)) {
         return null
       }
     }
@@ -440,7 +415,8 @@ export function initializeWorkspace(
           hostingMode: 'own-drive',
           hostOwnerName: result.ownerName || currentProfile.displayName,
         })
-        void refreshDriveQuotaAndLists()
+        void refreshDriveQuota()
+        callbacks.onProofsChange?.()
         return {
           proofId,
           imageUrl: result.imageUrl,
@@ -458,7 +434,6 @@ export function initializeWorkspace(
       }
     }
 
-    // preferred === 'auto' and user's personal Google Drive is not connected yet
     if (sharedAvailable) {
       return useSharedDrive(
         `Seu Google Drive não está conectado no momento. Deseja enviar a foto usando o Drive compartilhado de ${ownerLabel}?`,
@@ -466,8 +441,45 @@ export function initializeWorkspace(
     }
 
     throw new WorkspaceAuthError(
-      'Conecte seu Google Drive ou configure o Drive compartilhado na aba "Drive, Docs & Sheets" para hospedar fotos.',
+      'Clique em "Conectar meu Drive" para autorizar seu Google Drive antes de enviar a foto.',
     )
+  }
+
+  async function deleteProofRecord(proof: TripProof): Promise<void> {
+    if (!currentUser) return
+    const canDelete = isAdmin || proof.driverUid === currentUser.uid
+    if (!canDelete) return
+
+    const canRemoveFromPersonalDrive =
+      proof.hostingMode === 'own-drive' &&
+      Boolean(proof.driveFileId) &&
+      proof.driverUid === currentUser.uid &&
+      hasGoogleWorkspaceToken(currentUser.uid)
+
+    const confirmed = await confirmWorkspaceAction({
+      title: 'Excluir comprovante',
+      description: canRemoveFromPersonalDrive
+        ? 'Deseja remover este registro e excluir o arquivo correspondente do seu Google Drive?'
+        : 'Deseja remover este registro de comprovante da escala e da lista da administração?',
+      details: [
+        proof.route ? `Linha: ${proof.route}` : 'Comprovante de viagem',
+        `Enviado por: ${proof.driverName}`,
+      ],
+      confirmLabel: 'Excluir comprovante',
+      dangerous: true,
+    })
+    if (!confirmed) return
+
+    if (canRemoveFromPersonalDrive) {
+      await deletePersonalDriveFile(proof.driveFileId)
+    }
+    if (proof.storageSource === 'local') {
+      saveLocalProofs(localProofs.filter((item) => item.id !== proof.id))
+    } else {
+      await deleteDoc(doc(firestore, 'tripProofs', proof.id))
+    }
+    showToast('Comprovante excluído.')
+    callbacks.onProofsChange?.()
   }
 
   function openPhotoLightbox(opts: { imageUrl: string; title: string; meta: string; externalUrl?: string }) {
@@ -482,138 +494,6 @@ export function initializeWorkspace(
     img.src = opts.imageUrl
     linkEl.href = opts.externalUrl || opts.imageUrl
     dialog.showModal()
-  }
-
-  function buildOperationalReportText(source: 'schedules' | 'completed' | 'proofs' | 'all'): {
-    defaultTitle: string
-    body: string
-  } {
-    const allSchedules = context.getSchedules()
-    const completed = context.getCompletedTrips()
-    const proofs = getAllProofs()
-    const nowLabel = new Intl.DateTimeFormat('pt-BR', { dateStyle: 'short', timeStyle: 'short' }).format(new Date())
-
-    const sections: string[] = [
-      `EXPRESSO HORIZONTE — RELATÓRIO OPERACIONAL`,
-      `Gerado em: ${nowLabel} por ${currentProfile?.displayName || 'Equipe'}`,
-      '',
-    ]
-
-    if (source === 'schedules' || source === 'all') {
-      sections.push(`=== ESCALAS (${allSchedules.length}) ===`)
-      if (allSchedules.length === 0) {
-        sections.push('Nenhuma escala cadastrada no momento.')
-      } else {
-        for (const s of allSchedules.slice(0, 40)) {
-          const status = s.assignedName ? `Em uso por ${s.assignedName}` : 'Livre'
-          sections.push(
-            `• ${s.date ? formatDate(s.date) : 'Sem data'} ${s.time} | ${s.route} | ${s.company || 'Expresso Horizonte'}${s.prefix ? ` (Carro ${s.prefix})` : ''} — ${status}`,
-          )
-        }
-      }
-      sections.push('')
-    }
-
-    if (source === 'completed' || source === 'all') {
-      sections.push(`=== VIAGENS CONCLUÍDAS (${completed.length}) ===`)
-      if (completed.length === 0) {
-        sections.push('Nenhuma viagem concluída registrada.')
-      } else {
-        for (const trip of completed.slice(0, 40)) {
-          const alerts = [
-            trip.report.vehicleProblems === 'sim' ? 'Problema no carro' : '',
-            trip.report.routeProblems === 'sim' ? 'Problema na linha' : '',
-            trip.report.hadDelays === 'sim' ? 'Atrasos' : '',
-            trip.report.safetyIssue === 'sim' ? 'Bloqueio de segurança' : '',
-          ].filter(Boolean).join(', ') || 'Sem ocorrências'
-          sections.push(
-            `• ${trip.route} (${trip.date ? formatDate(trip.date) : 'Sem data'}) — Motorista: ${trip.driverName} | ${alerts}`,
-          )
-        }
-      }
-      sections.push('')
-    }
-
-    if (source === 'proofs' || source === 'all') {
-      sections.push(`=== COMPROVANTES DE VIAGEM NO DRIVE (${proofs.length}) ===`)
-      if (proofs.length === 0) {
-        sections.push('Nenhum comprovante enviado ainda.')
-      } else {
-        for (const proof of proofs.slice(0, 40)) {
-          const hostLabel = proof.hostingMode === 'own-drive'
-            ? `Drive de ${proof.hostOwnerName || proof.driverName}`
-            : `Drive compartilhado (${proof.hostOwnerName || 'Administração'})`
-          sections.push(
-            `• ${proof.driverName}${proof.route ? ` | Linha ${proof.route}` : ''}${proof.prefix ? ` | Carro ${proof.prefix}` : ''} — ${hostLabel} (${proof.imageUrl})`,
-          )
-        }
-      }
-    }
-
-    const titleMap = {
-      schedules: `Escalas Expresso Horizonte — ${new Date().toLocaleDateString('pt-BR')}`,
-      completed: `Viagens Concluídas — ${new Date().toLocaleDateString('pt-BR')}`,
-      proofs: `Comprovantes de Viagem — ${new Date().toLocaleDateString('pt-BR')}`,
-      all: `Relatório Operacional Expresso Horizonte — ${new Date().toLocaleDateString('pt-BR')}`,
-    }
-
-    return {
-      defaultTitle: titleMap[source],
-      body: sections.join('\n'),
-    }
-  }
-
-  function buildSheetTabsData(): Array<{ title: string; rows: string[][] }> {
-    const allSchedules = context.getSchedules()
-    const completed = context.getCompletedTrips()
-    const proofs = getAllProofs()
-
-    const scheduleRows: string[][] = [
-      ['Linha / Destino', 'Empresa', 'Data', 'Saída', 'Prefixo', 'Status', 'Motorista / Mencionado'],
-      ...allSchedules.map((s) => [
-        s.route,
-        s.company || 'Expresso Horizonte',
-        s.date,
-        s.time,
-        s.prefix,
-        s.assignedName ? 'Em uso' : s.status === 'completed' ? 'Concluída' : 'Livre',
-        s.assignedName || (s.mentionedName ? `@${s.mentionedName}` : '—'),
-      ]),
-    ]
-
-    const completedRows: string[][] = [
-      ['Linha', 'Empresa', 'Data', 'Prefixo', 'Motorista', 'Carro com problema', 'Problema na linha', 'Atrasos', 'Risco segurança'],
-      ...completed.map((t) => [
-        t.route,
-        t.company || 'Expresso Horizonte',
-        t.date,
-        t.prefix,
-        t.driverName,
-        t.report.vehicleProblems === 'sim' ? `Sim: ${t.report.vehicleProblemsDetails}` : 'Não',
-        t.report.routeProblems === 'sim' ? `Sim: ${t.report.routeProblemsDetails}` : 'Não',
-        t.report.hadDelays === 'sim' ? `Sim: ${t.report.delaysJustification}` : 'Não',
-        t.report.safetyIssue === 'sim' ? `Sim: ${t.report.safetyReason}` : 'Não',
-      ]),
-    ]
-
-    const proofRows: string[][] = [
-      ['Motorista', 'Linha', 'Prefixo', 'Legenda', 'Hospedagem', 'Responsável Drive', 'Link da Foto'],
-      ...proofs.map((p) => [
-        p.driverName,
-        p.route,
-        p.prefix,
-        p.caption,
-        p.hostingMode === 'own-drive' ? 'Drive pessoal' : 'Drive compartilhado',
-        p.hostOwnerName || '—',
-        p.imageUrl,
-      ]),
-    ]
-
-    return [
-      { title: 'Escalas', rows: scheduleRows },
-      { title: 'Viagens Concluidas', rows: completedRows },
-      { title: 'Comprovantes Drive', rows: proofRows },
-    ]
   }
 
   function renderGoogleSignInButtonHtml(label: string, id: string): string {
@@ -635,78 +515,50 @@ export function initializeWorkspace(
       </button>`
   }
 
-  function renderPage() {
-    const root = document.querySelector<HTMLDivElement>('#workspace-root')
+  function renderDevDrivePanel() {
+    const root = document.querySelector<HTMLDivElement>('#dev-drive-root')
     if (!root) return
 
+    // Strictly hidden for drivers and non-developer admins
+    if (!isDeveloper) {
+      root.innerHTML = ''
+      return
+    }
+
     const connected = hasGoogleWorkspaceToken(currentUser?.uid)
-    const notifPerm = getNotificationPermission()
-    const notifOn = isNotificationsEnabled()
     const scriptUrl = getEffectiveAppsScriptUrl()
     const sharedReady = Boolean(scriptUrl) && sharedConfig.enabled !== false
-
-    const proofs = getAllProofs()
-    const filteredProofs = proofs.filter((proof) => {
-      if (proofFilter === 'mine') return proof.driverUid === currentUser?.uid
-      if (proofFilter === 'own-drive') return proof.hostingMode === 'own-drive'
-      if (proofFilter === 'shared-drive') return proof.hostingMode === 'shared-drive'
-      return true
-    })
-
     const quotaPercent = storageInfo && storageInfo.limitBytes
       ? Math.min(100, Math.round((storageInfo.usageBytes / storageInfo.limitBytes) * 100))
       : 0
 
-    const allSchedules = context.getSchedules()
-    const activeDocMeta = activeDoc
-    const currentSheetMeta = activeSpreadsheet
-
     root.innerHTML = `
-      <section class="welcome-row">
-        <div>
-          <div class="eyebrow"><span class="eyebrow-line"></span> GOOGLE WORKSPACE &amp; COMPROVAÇÃO</div>
-          <h1>Drive, Docs &amp; Sheets<span class="heading-period">.</span></h1>
-          <p class="page-description">Hospede fotos de comprovante no seu Google Drive (ou no Drive compartilhado da administração se estiver sem espaço), gere relatórios no Google Docs e sincronize tabelas no Google Sheets.</p>
-        </div>
-        <div class="workspace-header-tools">
-          <button type="button" class="secondary-button" id="ws-notif-toggle">
-            ${notifPerm === 'unsupported'
-              ? 'Notificações indisponíveis'
-              : notifPerm === 'denied'
-                ? 'Notificações bloqueadas no navegador'
-                : notifOn
-                  ? 'Notificações do sistema ativas'
-                  : 'Ativar notificações do sistema'}
-          </button>
-        </div>
-      </section>
-
-      <section class="workspace-top-grid">
+      <div class="workspace-top-grid">
         <article class="workspace-card">
           <div class="workspace-card-head">
             <div>
-              <span class="section-kicker">CONEXÃO GOOGLE DRIVE</span>
-              <h2>Sua conta Google</h2>
+              <span class="section-kicker">DESENVOLVEDOR · DRIVE PESSOAL</span>
+              <h2>Autorização do Google Drive</h2>
             </div>
             <span class="workspace-status-text ${connected ? 'is-connected' : 'is-idle'}">
-              ${connected ? 'Conectado nesta aba' : 'Aguardando autorização'}
+              ${connected ? 'Autorizado nesta sessão' : 'Desconectado'}
             </span>
           </div>
           <p class="workspace-card-desc">
-            Quem entra pelo botão <strong>Entrar com Google</strong> já conecta o Drive automaticamente na mesma sessão. Se você entrou com e-mail e senha ou recarregou a página, autorize aqui com 1 clique (a chave fica apenas na memória por segurança).
+            Solicita apenas a permissão mínima (<code>drive.file</code>) para criar pastas e hospedar imagens enviadas pelo app.
           </p>
           <div class="workspace-connect-actions">
             ${renderGoogleSignInButtonHtml(
-              connected ? 'Atualizar autorização Google' : 'Autorizar meu Google Drive',
-              'ws-connect-google',
+              connected ? 'Renovar autorização Drive' : 'Conectar Google Drive',
+              'dev-connect-google',
             )}
-            ${connected ? '<button type="button" class="secondary-button" id="ws-refresh-quota">Atualizar espaço</button>' : ''}
+            ${connected ? '<button type="button" class="secondary-button" id="dev-refresh-quota">Atualizar espaço</button>' : ''}
           </div>
           ${connected
             ? storageLoading
               ? '<p class="workspace-muted">Consultando espaço livre do Google Drive...</p>'
               : storageError
-                ? `<p class="workspace-error">${escapeHtml(storageError)}</p>`
+                ? `<p class="workspace-muted">${escapeHtml(storageError)}</p>`
                 : storageInfo
                   ? `<div class="drive-quota-box">
                       <div class="drive-quota-meta">
@@ -721,388 +573,114 @@ export function initializeWorkspace(
                         <span>Livre: <strong>${escapeHtml(storageInfo.hasUnlimitedQuota ? 'Ilimitado' : formatBytes(storageInfo.remainingBytes))}</strong></span>
                         <span>Total: <strong>${escapeHtml(formatBytes(storageInfo.limitBytes))}</strong></span>
                       </div>
-                      ${storageInfo.isQuotaLow
-                        ? '<p class="workspace-warning">Seu espaço livre no Drive está baixo (&lt; 50 MB). Novas fotos podem usar o Drive compartilhado da administração automaticamente.</p>'
-                        : ''}
                     </div>`
                   : ''
-            : '<p class="workspace-muted">Não precisa conectar se preferir enviar comprovantes usando o Drive compartilhado da administração.</p>'
+            : '<p class="workspace-muted">Conecte sua conta Google se quiser criar uma pasta compartilhada diretamente pelo painel.</p>'
           }
         </article>
 
         <article class="workspace-card">
           <div class="workspace-card-head">
             <div>
-              <span class="section-kicker">ARMAZENAMENTO RESERVA</span>
-              <h2>Drive compartilhado da administração</h2>
+              <span class="section-kicker">DESENVOLVEDOR · ARMAZENAMENTO RESERVA</span>
+              <h2>Drive reserva da equipe</h2>
             </div>
             <span class="workspace-status-text ${sharedReady ? 'is-connected' : 'is-idle'}">
-              ${sharedReady ? 'Ativo para a equipe' : 'Aguardando configuração'}
+              ${sharedReady ? 'Ativo para motoristas' : 'Desativado / sem URL'}
             </span>
           </div>
           <p class="workspace-card-desc">
-            Quando um motorista não tiver espaço no próprio Google Drive ou não tiver conectado a conta Google, as fotos de comprovante enviadas nos grupos ou abaixo são guardadas automaticamente no Drive de <strong>${escapeHtml(sharedConfig.ownerName || 'Gabriel (Administração)')}</strong>.
+            Quando um motorista enviar foto em <strong>Minhas escalas</strong> ou nos grupos sem Drive conectado ou sem espaço, o envio usa automaticamente o Apps Script abaixo. Esta seção é visível apenas para desenvolvedores.
           </p>
           ${sharedConfig.sharedFolderUrl
-            ? `<div class="workspace-inline-links"><a class="secondary-button" href="${escapeHtml(sharedConfig.sharedFolderUrl)}" target="_blank" rel="noopener noreferrer">Abrir pasta de comprovantes no Drive</a></div>`
+            ? `<div class="workspace-inline-links"><a class="secondary-button" href="${escapeHtml(sharedConfig.sharedFolderUrl)}" target="_blank" rel="noopener noreferrer">Abrir pasta no Drive</a></div>`
             : ''}
-          ${(isAdmin || isDeveloper)
-            ? `<details class="workspace-advanced-details" ${!sharedReady ? 'open' : ''}>
-                <summary>Configurações técnicas do Drive reserva (somente Admin)</summary>
-                <form id="ws-shared-config-form" class="workspace-shared-form">
-                  <label class="mention-pin-toggle">
-                    <input type="checkbox" id="ws-shared-enabled" ${sharedConfig.enabled ? 'checked' : ''}>
-                    <span>
-                      <strong>Permitir que motoristas usem este Drive compartilhado como reserva</strong>
-                      <small>Usado automaticamente quando o motorista estiver sem espaço ou sem Drive conectado.</small>
-                    </span>
-                  </label>
-                  <div class="workspace-shared-grid">
-                    <label class="form-field">
-                      <span class="form-field-label">Nome exibido para a equipe</span>
-                      <input id="ws-shared-owner" type="text" maxlength="80" value="${escapeHtml(sharedConfig.ownerName)}" placeholder="Ex.: Gabriel (Administração)">
-                    </label>
-                    <label class="form-field">
-                      <span class="form-field-label">URL do Apps Script (/exec)</span>
-                      <input id="ws-shared-script" type="url" maxlength="500" value="${escapeHtml(sharedConfig.appsScriptUrl)}" placeholder="https://script.google.com/macros/s/.../exec">
-                    </label>
-                    <label class="form-field">
-                      <span class="form-field-label">ID da pasta no Google Drive</span>
-                      <input id="ws-shared-folder-id" type="text" maxlength="200" value="${escapeHtml(sharedConfig.sharedFolderId)}" placeholder="Opcional — usa a pasta padrão do script se vazio">
-                    </label>
-                    <label class="form-field">
-                      <span class="form-field-label">Link da pasta compartilhada</span>
-                      <input id="ws-shared-folder-url" type="url" maxlength="500" value="${escapeHtml(sharedConfig.sharedFolderUrl)}" placeholder="https://drive.google.com/drive/folders/...">
-                    </label>
-                  </div>
-                  <div class="workspace-shared-actions">
-                    ${connected ? '<button type="button" class="secondary-button" id="ws-create-shared-folder">Criar pasta no meu Drive</button>' : ''}
-                    <button type="submit" class="primary-button">Salvar configuração</button>
-                  </div>
-                </form>
-              </details>`
-            : '<p class="workspace-muted">Esta área é automática para motoristas — basta enviar sua foto de comprovante abaixo ou direto nos grupos.</p>'}
-        </article>
-      </section>
-
-      <section class="workspace-card workspace-proofs-section">
-        <div class="workspace-card-head">
-          <div>
-            <span class="section-kicker">SISTEMA DE COMPROVAÇÃO</span>
-            <h2>Fotos e comprovantes de viagem</h2>
-          </div>
-          <div class="chat-filter-tabs" role="tablist" aria-label="Filtrar comprovantes">
-            <button type="button" class="chat-filter-tab ${proofFilter === 'all' ? 'active' : ''}" data-proof-filter="all">Todos (${proofs.length})</button>
-            <button type="button" class="chat-filter-tab ${proofFilter === 'mine' ? 'active' : ''}" data-proof-filter="mine">Meus</button>
-            <button type="button" class="chat-filter-tab ${proofFilter === 'own-drive' ? 'active' : ''}" data-proof-filter="own-drive">Drive pessoal</button>
-            <button type="button" class="chat-filter-tab ${proofFilter === 'shared-drive' ? 'active' : ''}" data-proof-filter="shared-drive">Drive compartilhado</button>
-          </div>
-        </div>
-
-        <form id="ws-proof-upload-form" class="workspace-proof-form">
-          <div class="workspace-proof-grid">
-            <label class="form-field">
-              <span class="form-field-label">Foto do ônibus / viagem <span class="required-mark" aria-hidden="true">*</span></span>
-              <input id="ws-proof-file" type="file" accept="image/jpeg,image/png,image/webp,image/gif" required>
+          <form id="dev-shared-config-form" class="workspace-shared-form">
+            <label class="mention-pin-toggle">
+              <input type="checkbox" id="dev-shared-enabled" ${sharedConfig.enabled ? 'checked' : ''}>
+              <span>
+                <strong>Ativar Drive reserva para motoristas</strong>
+                <small>Permite hospedar comprovantes quando a conta do motorista estiver sem espaço ou desconectada.</small>
+              </span>
             </label>
-            <label class="form-field">
-              <span class="form-field-label">Linha</span>
-              <input id="ws-proof-route" type="text" maxlength="100" placeholder="Ex.: 756 ou 506">
-            </label>
-            <label class="form-field">
-              <span class="form-field-label">Carro / Prefixo</span>
-              <input id="ws-proof-prefix" type="text" maxlength="20" placeholder="Ex.: 22357">
-            </label>
-            <label class="form-field">
-              <span class="form-field-label">Escala vinculada (opcional)</span>
-              <select id="ws-proof-schedule">
-                <option value="">Sem vínculo específico</option>
-                ${allSchedules.slice(0, 30).map((s) => `<option value="${escapeHtml(s.id)}">${escapeHtml(s.route)} · ${escapeHtml(s.date ? formatDate(s.date) : '')}</option>`).join('')}
-              </select>
-            </label>
-            <label class="form-field">
-              <span class="form-field-label">Hospedagem</span>
-              <select id="ws-proof-hosting">
-                <option value="auto">Automático (meu Drive ou Drive compartilhado)</option>
-                <option value="own-drive">Meu Google Drive</option>
-                <option value="shared-drive">Drive compartilhado da administração</option>
-              </select>
-            </label>
-            <label class="form-field field-wide">
-              <span class="form-field-label">Legenda / horário da saída</span>
-              <input id="ws-proof-caption" type="text" maxlength="240" placeholder="Ex.: Saída às 21:30 no Terminal Itaparica">
-            </label>
-          </div>
-          <div class="workspace-proof-actions">
-            <button type="submit" class="primary-button" id="ws-proof-submit">Enviar comprovante para o Drive</button>
-          </div>
-        </form>
-
-        <div class="workspace-proof-gallery">
-          ${filteredProofs.length === 0
-            ? '<div class="empty-state"><span class="empty-icon">📷</span><h3>Nenhum comprovante encontrado</h3><p>Envie uma foto pelo formulário acima ou diretamente nos chats e grupos da equipe.</p></div>'
-            : filteredProofs.map((proof) => {
-              const canDelete = isAdmin || proof.driverUid === currentUser?.uid
-              const when = proof.createdAt
-                ? new Intl.DateTimeFormat('pt-BR', { dateStyle: 'short', timeStyle: 'short' }).format(proof.createdAt.toDate())
-                : proof.createdAtIso
-                  ? new Intl.DateTimeFormat('pt-BR', { dateStyle: 'short', timeStyle: 'short' }).format(new Date(proof.createdAtIso))
-                  : 'Agora'
-              const hostLabel = proof.hostingMode === 'own-drive'
-                ? `Drive de ${proof.hostOwnerName || proof.driverName}`
-                : `Drive compartilhado (${proof.hostOwnerName || 'Administração'})`
-              return `
-                <article class="proof-card">
-                  <button type="button" class="proof-thumb-btn" data-open-lightbox="${escapeHtml(proof.id)}">
-                    <img src="${escapeHtml(proof.imageUrl)}" alt="Comprovante ${escapeHtml(proof.route || proof.driverName)}" loading="lazy">
-                  </button>
-                  <div class="proof-card-body">
-                    <div class="proof-card-meta">
-                      <strong>${escapeHtml(proof.driverName)}</strong>
-                      <time>${escapeHtml(when)}</time>
-                    </div>
-                    <p class="proof-card-route">
-                      ${proof.route ? `Linha ${escapeHtml(proof.route)}` : 'Comprovante de viagem'}${proof.prefix ? ` · Carro ${escapeHtml(proof.prefix)}` : ''}
-                    </p>
-                    ${proof.caption ? `<p class="proof-card-caption">${escapeHtml(proof.caption)}</p>` : ''}
-                    <small class="proof-card-host">${escapeHtml(hostLabel)}</small>
-                    <div class="proof-card-actions">
-                      <a class="text-button" href="${escapeHtml(proof.imageUrl)}" target="_blank" rel="noopener noreferrer">Abrir no Drive</a>
-                      ${canDelete ? `<button type="button" class="text-button danger-text" data-delete-proof="${escapeHtml(proof.id)}">Excluir</button>` : ''}
-                    </div>
-                  </div>
-                </article>`
-            }).join('')}
-        </div>
-      </section>
-
-      <section class="workspace-two-col">
-        <article class="workspace-card">
-          <div class="workspace-card-head">
-            <div>
-              <span class="section-kicker">GOOGLE DOCS (OPCIONAL)</span>
-              <h2>Documentos e Relatórios</h2>
+            <div class="workspace-shared-grid">
+              <label class="form-field">
+                <span class="form-field-label">Nome exibido no comprovante</span>
+                <input id="dev-shared-owner" type="text" maxlength="80" value="${escapeHtml(sharedConfig.ownerName)}" placeholder="Ex.: Gabriel (Desenvolvimento)">
+              </label>
+              <label class="form-field">
+                <span class="form-field-label">URL do Apps Script (/exec)</span>
+                <input id="dev-shared-script" type="url" maxlength="500" value="${escapeHtml(sharedConfig.appsScriptUrl)}" placeholder="https://script.google.com/macros/s/.../exec">
+              </label>
+              <label class="form-field">
+                <span class="form-field-label">ID da pasta no Google Drive</span>
+                <input id="dev-shared-folder-id" type="text" maxlength="200" value="${escapeHtml(sharedConfig.sharedFolderId)}" placeholder="Opcional — usa a pasta padrão do script">
+              </label>
+              <label class="form-field">
+                <span class="form-field-label">Link da pasta compartilhada</span>
+                <input id="dev-shared-folder-url" type="url" maxlength="500" value="${escapeHtml(sharedConfig.sharedFolderUrl)}" placeholder="https://drive.google.com/drive/folders/...">
+              </label>
             </div>
-            <button type="button" class="secondary-button" id="ws-docs-list-btn" ${connected ? '' : 'disabled'}>
-              ${docsLoading ? 'Carregando...' : 'Atualizar lista'}
-            </button>
-          </div>
-          <p class="workspace-card-desc">Ferramenta opcional para transformar escalas, viagens concluídas e comprovantes em relatórios no Google Docs (só salva algo quando você confirmar).</p>
-          ${!connected
-            ? '<p class="workspace-muted">Conecte sua conta Google acima somente se quiser listar, visualizar ou gerar documentos no Google Docs.</p>'
-            : `
-              <div class="workspace-subpanel">
-                <span class="section-kicker">CRIAR NOVO GOOGLE DOC</span>
-                <div class="workspace-doc-create-grid">
-                  <label class="form-field">
-                    <span class="form-field-label">Conteúdo base do painel</span>
-                    <select id="ws-doc-source">
-                      <option value="all">Resumo operacional completo</option>
-                      <option value="schedules">Escalas atuais</option>
-                      <option value="completed">Viagens concluídas</option>
-                      <option value="proofs">Comprovantes de viagem</option>
-                    </select>
-                  </label>
-                  <label class="form-field">
-                    <span class="form-field-label">Título do Google Doc</span>
-                    <input id="ws-doc-title" type="text" maxlength="120" value="${escapeHtml(buildOperationalReportText('all').defaultTitle)}">
-                  </label>
-                </div>
-                <div class="workspace-inline-links">
-                  <button type="button" class="primary-button" id="ws-doc-create-btn">Criar Google Doc no meu Drive</button>
-                </div>
-              </div>
-
-              ${docsError ? `<p class="workspace-error">${escapeHtml(docsError)}</p>` : ''}
-              <div class="workspace-file-list" id="ws-doc-files">
-                ${docFiles.length === 0
-                  ? '<p class="workspace-muted">Clique em "Atualizar lista" para carregar seus documentos do Google Docs.</p>'
-                  : docFiles.map((file) => `
-                    <button type="button" class="workspace-file-item ${activeDocMeta?.documentId === file.id ? 'active' : ''}" data-open-doc="${escapeHtml(file.id)}">
-                      <strong>${escapeHtml(file.name)}</strong>
-                      <small>${file.modifiedTime ? escapeHtml(new Intl.DateTimeFormat('pt-BR', { dateStyle: 'short', timeStyle: 'short' }).format(new Date(file.modifiedTime))) : ''}</small>
-                    </button>`).join('')}
-              </div>
-
-              ${activeDocMeta ? `
-                <div class="workspace-doc-viewer">
-                  <div class="workspace-viewer-head">
-                    <strong>${escapeHtml(activeDocMeta.title)}</strong>
-                    <div class="workspace-inline-links">
-                      <button type="button" class="secondary-button" id="ws-doc-append-btn">Anexar resumo atual ao Doc</button>
-                      <a class="secondary-button" href="${escapeHtml(activeDocMeta.webViewLink)}" target="_blank" rel="noopener noreferrer">Abrir no Docs</a>
-                    </div>
-                  </div>
-                  <pre class="workspace-doc-body">${escapeHtml(activeDocMeta.text || '(Documento vazio)')}</pre>
-                </div>` : ''}
-            `}
-        </article>
-
-        <article class="workspace-card">
-          <div class="workspace-card-head">
-            <div>
-              <span class="section-kicker">GOOGLE SHEETS (OPCIONAL)</span>
-              <h2>Planilhas de Controle</h2>
+            <div class="workspace-shared-actions">
+              ${connected ? '<button type="button" class="secondary-button" id="dev-create-shared-folder">Criar pasta no meu Drive</button>' : ''}
+              <button type="submit" class="primary-button">Salvar configuração</button>
             </div>
-            <button type="button" class="secondary-button" id="ws-sheets-list-btn" ${connected ? '' : 'disabled'}>
-              ${sheetsLoading ? 'Carregando...' : 'Atualizar lista'}
-            </button>
-          </div>
-          <p class="workspace-card-desc">Ferramenta opcional para organizar escalas, viagens concluídas e links das fotos em uma planilha do Google Sheets.</p>
-          ${!connected
-            ? '<p class="workspace-muted">Conecte sua conta Google acima somente se quiser abrir ou exportar dados para o Google Sheets.</p>'
-            : `
-              <div class="workspace-subpanel">
-                <span class="section-kicker">NOVA PLANILHA DE CONTROLE</span>
-                <div class="workspace-doc-create-grid">
-                  <label class="form-field field-wide">
-                    <span class="form-field-label">Título da planilha</span>
-                    <input id="ws-sheet-title" type="text" maxlength="120" value="Controle Operacional Expresso Horizonte — ${escapeHtml(new Date().toLocaleDateString('pt-BR'))}">
-                  </label>
-                </div>
-                <div class="workspace-inline-links">
-                  <button type="button" class="primary-button" id="ws-sheet-create-btn">Criar planilha completa no Sheets</button>
-                </div>
-              </div>
-
-              ${sheetsError ? `<p class="workspace-error">${escapeHtml(sheetsError)}</p>` : ''}
-              <div class="workspace-file-list" id="ws-sheet-files">
-                ${sheetFiles.length === 0
-                  ? '<p class="workspace-muted">Clique em "Atualizar lista" para carregar suas planilhas do Google Sheets.</p>'
-                  : sheetFiles.map((file) => `
-                    <button type="button" class="workspace-file-item ${currentSheetMeta?.spreadsheetId === file.id ? 'active' : ''}" data-open-sheet="${escapeHtml(file.id)}">
-                      <strong>${escapeHtml(file.name)}</strong>
-                      <small>${file.modifiedTime ? escapeHtml(new Intl.DateTimeFormat('pt-BR', { dateStyle: 'short', timeStyle: 'short' }).format(new Date(file.modifiedTime))) : ''}</small>
-                    </button>`).join('')}
-              </div>
-
-              ${currentSheetMeta ? `
-                <div class="workspace-sheet-viewer">
-                  <div class="workspace-viewer-head">
-                    <strong>${escapeHtml(currentSheetMeta.title)}</strong>
-                    <a class="secondary-button" href="${escapeHtml(currentSheetMeta.webViewLink)}" target="_blank" rel="noopener noreferrer">Abrir no Sheets</a>
-                  </div>
-                  <div class="workspace-sheet-toolbar">
-                    <label class="form-field">
-                      <span class="form-field-label">Aba da planilha</span>
-                      <select id="ws-sheet-tab-select">
-                        ${currentSheetMeta.sheets.map((tab) => `<option value="${escapeHtml(tab.title)}" ${tab.title === activeSheetTab ? 'selected' : ''}>${escapeHtml(tab.title)}</option>`).join('')}
-                      </select>
-                    </label>
-                    <label class="form-field">
-                      <span class="form-field-label">Dados para anexar na aba</span>
-                      <select id="ws-sheet-export-kind">
-                        <option value="schedules">Escalas atuais</option>
-                        <option value="completed">Viagens concluídas</option>
-                        <option value="proofs">Comprovantes Drive</option>
-                      </select>
-                    </label>
-                    <button type="button" class="secondary-button" id="ws-sheet-append-btn">Anexar linhas na aba</button>
-                  </div>
-                  ${sheetValuesLoading
-                    ? '<p class="workspace-muted">Lendo linhas da aba selecionada...</p>'
-                    : activeSheetRows.length === 0
-                      ? '<p class="workspace-muted">Esta aba ainda não possui células preenchidas.</p>'
-                      : `<div class="workspace-sheet-table-wrap">
-                          <table class="workspace-sheet-table">
-                            <tbody>
-                              ${activeSheetRows.slice(0, 35).map((row, rowIndex) => `
-                                <tr>
-                                  ${row.slice(0, 10).map((cell) => rowIndex === 0
-                                    ? `<th>${escapeHtml(cell)}</th>`
-                                    : `<td>${escapeHtml(cell)}</td>`).join('')}
-                                </tr>`).join('')}
-                            </tbody>
-                          </table>
-                        </div>`}
-                </div>` : ''}
-            `}
+          </form>
         </article>
-      </section>
-
-      <footer class="page-footer"><span>GOOGLE WORKSPACE · EXPRESSO HORIZONTE</span><span>Drive, Docs e Sheets com confirmação explícita antes de cada alteração.</span></footer>
+      </div>
     `
 
-    bindPageEvents(root)
-  }
-
-  function bindPageEvents(root: HTMLDivElement) {
-    root.querySelector<HTMLButtonElement>('#ws-notif-toggle')?.addEventListener('click', () => {
-      void (async () => {
-        const perm = getNotificationPermission()
-        if (perm === 'unsupported') {
-          showToast('Seu navegador não suporta notificações do sistema.')
-          return
-        }
-        if (perm === 'denied') {
-          showToast('Permissão bloqueada no navegador. Libere notificações nas configurações do site.')
-          return
-        }
-        if (perm === 'granted') {
-          const next = !isNotificationsEnabled()
-          setNotificationsEnabled(next)
-          showToast(next ? 'Notificações do sistema ativadas.' : 'Notificações do sistema pausadas.')
-          renderPage()
-          return
-        }
-        const res = await requestSystemNotificationPermission()
-        showToast(res === 'granted' ? 'Notificações ativadas!' : 'Permissão de notificações não concedida.')
-        renderPage()
-      })()
+    root.querySelector<HTMLButtonElement>('#dev-connect-google')?.addEventListener('click', () => {
+      void connectPersonalDrive()
     })
-
-    root.querySelector<HTMLButtonElement>('#ws-connect-google')?.addEventListener('click', () => {
-      void handleConnectGoogle()
+    root.querySelector<HTMLButtonElement>('#dev-refresh-quota')?.addEventListener('click', () => {
+      void refreshDriveQuota()
     })
-    root.querySelector<HTMLButtonElement>('#ws-refresh-quota')?.addEventListener('click', () => {
-      void refreshDriveQuotaAndLists()
-    })
-
-    root.querySelector<HTMLButtonElement>('#ws-create-shared-folder')?.addEventListener('click', () => {
+    root.querySelector<HTMLButtonElement>('#dev-create-shared-folder')?.addEventListener('click', () => {
       void (async () => {
         try {
           const confirmed = await confirmWorkspaceAction({
-            title: 'Criar pasta compartilhada no seu Google Drive',
-            description: 'Uma pasta pública de leitura será criada no seu Google Drive para hospedar comprovantes da equipe.',
-            details: ['Nome da pasta: Expresso Horizonte - Comprovantes Compartilhados'],
+            title: 'Criar pasta compartilhada no Google Drive',
+            description: 'Uma pasta compartilhada de leitura será criada no seu Google Drive para receber comprovantes.',
+            details: ['Pasta: Expresso Horizonte - Comprovantes Compartilhados'],
             confirmLabel: 'Criar pasta no Drive',
           })
           if (!confirmed) return
           const folder = await createSharedFolderInOwnDrive()
-          const idInput = root.querySelector<HTMLInputElement>('#ws-shared-folder-id')
-          const urlInput = root.querySelector<HTMLInputElement>('#ws-shared-folder-url')
+          const idInput = root.querySelector<HTMLInputElement>('#dev-shared-folder-id')
+          const urlInput = root.querySelector<HTMLInputElement>('#dev-shared-folder-url')
           if (idInput) idInput.value = folder.id
           if (urlInput) urlInput.value = folder.webViewLink
-          showToast('Pasta compartilhada criada! Clique em "Salvar configuração".')
+          showToast('Pasta criada! Clique em "Salvar configuração" para gravar.')
         } catch (error) {
           showToast(error instanceof Error ? error.message : 'Erro ao criar pasta compartilhada.')
         }
       })()
     })
 
-    root.querySelector<HTMLFormElement>('#ws-shared-config-form')?.addEventListener('submit', (event) => {
+    root.querySelector<HTMLFormElement>('#dev-shared-config-form')?.addEventListener('submit', (event) => {
       event.preventDefault()
-      if (!isAdmin && !isDeveloper) return
+      if (!isDeveloper) return
       const next: SharedDriveConfig = {
-        enabled: root.querySelector<HTMLInputElement>('#ws-shared-enabled')?.checked !== false,
-        ownerName: root.querySelector<HTMLInputElement>('#ws-shared-owner')?.value.trim() || 'Gabriel (Administração)',
-        appsScriptUrl: root.querySelector<HTMLInputElement>('#ws-shared-script')?.value.trim() || '',
-        sharedFolderId: root.querySelector<HTMLInputElement>('#ws-shared-folder-id')?.value.trim() || '',
-        sharedFolderUrl: root.querySelector<HTMLInputElement>('#ws-shared-folder-url')?.value.trim() || '',
+        enabled: root.querySelector<HTMLInputElement>('#dev-shared-enabled')?.checked !== false,
+        ownerName: root.querySelector<HTMLInputElement>('#dev-shared-owner')?.value.trim() || 'Gabriel (Desenvolvimento)',
+        appsScriptUrl: root.querySelector<HTMLInputElement>('#dev-shared-script')?.value.trim() || '',
+        sharedFolderId: root.querySelector<HTMLInputElement>('#dev-shared-folder-id')?.value.trim() || '',
+        sharedFolderUrl: root.querySelector<HTMLInputElement>('#dev-shared-folder-url')?.value.trim() || '',
       }
       sharedConfig = next
       saveLocalSharedConfig(next)
 
       if (sharedConfigRulesPending) {
         showToast('Configuração salva localmente neste navegador.')
-        renderPage()
+        renderDevDrivePanel()
         return
       }
       void setDoc(doc(firestore, 'workspaceConfig', SHARED_CONFIG_DOC_ID), {
         ...next,
         updatedAt: serverTimestamp(),
       }, { merge: true }).then(() => {
-        showToast('Configuração de Drive compartilhado salva para toda a equipe.')
+        showToast('Configuração de Drive reserva salva para a equipe.')
       }).catch((error: unknown) => {
         if (isPermissionDenied(error)) {
           sharedConfigRulesPending = true
@@ -1111,329 +689,6 @@ export function initializeWorkspace(
         }
         showToast(`Erro ao salvar configuração: ${firebaseErrorMessage(error)}`)
       })
-    })
-
-    root.querySelectorAll<HTMLButtonElement>('[data-proof-filter]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const next = btn.dataset.proofFilter as typeof proofFilter | undefined
-        if (!next) return
-        proofFilter = next
-        renderPage()
-      })
-    })
-
-    root.querySelector<HTMLFormElement>('#ws-proof-upload-form')?.addEventListener('submit', (event) => {
-      event.preventDefault()
-      const fileInput = root.querySelector<HTMLInputElement>('#ws-proof-file')
-      const file = fileInput?.files?.[0]
-      if (!file) {
-        showToast('Selecione uma imagem do ônibus ou viagem.')
-        return
-      }
-      const route = root.querySelector<HTMLInputElement>('#ws-proof-route')?.value ?? ''
-      const prefix = root.querySelector<HTMLInputElement>('#ws-proof-prefix')?.value ?? ''
-      const scheduleId = root.querySelector<HTMLSelectElement>('#ws-proof-schedule')?.value ?? ''
-      const preferredMode = (root.querySelector<HTMLSelectElement>('#ws-proof-hosting')?.value || 'auto') as ProofHostingPreference
-      const caption = root.querySelector<HTMLInputElement>('#ws-proof-caption')?.value ?? ''
-      const submitBtn = root.querySelector<HTMLButtonElement>('#ws-proof-submit')
-      if (submitBtn) submitBtn.disabled = true
-
-      void uploadTripProofPhoto({
-        file,
-        route,
-        prefix,
-        scheduleId,
-        caption,
-        preferredMode,
-      }).then((res) => {
-        if (!res) return
-        if (fileInput) fileInput.value = ''
-        showToast(
-          res.hostingMode === 'own-drive'
-            ? 'Comprovante enviado para seu Google Drive!'
-            : 'Comprovante enviado para o Drive compartilhado da administração!',
-        )
-        renderPage()
-      }).catch((error: unknown) => {
-        showToast(error instanceof Error ? error.message : 'Erro ao enviar comprovante.')
-      }).finally(() => {
-        if (submitBtn) submitBtn.disabled = false
-      })
-    })
-
-    root.querySelectorAll<HTMLButtonElement>('[data-open-lightbox]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const proof = getAllProofs().find((item) => item.id === btn.dataset.openLightbox)
-        if (!proof) return
-        openPhotoLightbox({
-          imageUrl: proof.imageUrl,
-          title: proof.route ? `Linha ${proof.route}${proof.prefix ? ` · Carro ${proof.prefix}` : ''}` : 'Comprovante de viagem',
-          meta: `${proof.driverName}${proof.caption ? ` — ${proof.caption}` : ''}`,
-          externalUrl: proof.imageUrl,
-        })
-      })
-    })
-
-    root.querySelectorAll<HTMLButtonElement>('[data-delete-proof]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const proof = getAllProofs().find((item) => item.id === btn.dataset.deleteProof)
-        if (!proof) return
-        void (async () => {
-          const canRemoveFromPersonalDrive =
-            proof.hostingMode === 'own-drive' &&
-            Boolean(proof.driveFileId) &&
-            proof.driverUid === currentUser?.uid &&
-            hasGoogleWorkspaceToken(currentUser?.uid)
-
-          const confirmed = await confirmWorkspaceAction({
-            title: 'Excluir comprovante',
-            description: canRemoveFromPersonalDrive
-              ? 'Deseja remover este registro e excluir o arquivo correspondente do seu Google Drive?'
-              : 'Deseja remover este registro de comprovante da galeria da equipe?',
-            details: [
-              proof.route ? `Linha: ${proof.route}` : 'Comprovante sem linha informada',
-              `Enviado por: ${proof.driverName}`,
-            ],
-            confirmLabel: 'Excluir comprovante',
-            dangerous: true,
-          })
-          if (!confirmed) return
-
-          try {
-            if (canRemoveFromPersonalDrive) {
-              await deletePersonalDriveFile(proof.driveFileId)
-            }
-            if (proof.storageSource === 'local') {
-              saveLocalProofs(localProofs.filter((item) => item.id !== proof.id))
-            } else {
-              await deleteDoc(doc(firestore, 'tripProofs', proof.id))
-            }
-            showToast('Comprovante excluído.')
-            renderPage()
-          } catch (error) {
-            showToast(error instanceof Error ? error.message : firebaseErrorMessage(error))
-          }
-        })()
-      })
-    })
-
-    root.querySelector<HTMLSelectElement>('#ws-doc-source')?.addEventListener('change', (event) => {
-      const source = (event.currentTarget as HTMLSelectElement).value as 'schedules' | 'completed' | 'proofs' | 'all'
-      const titleInput = root.querySelector<HTMLInputElement>('#ws-doc-title')
-      if (titleInput) titleInput.value = buildOperationalReportText(source).defaultTitle
-    })
-
-    root.querySelector<HTMLButtonElement>('#ws-docs-list-btn')?.addEventListener('click', () => {
-      void (async () => {
-        docsLoading = true
-        docsError = ''
-        renderPage()
-        try {
-          docFiles = await listWorkspaceFiles(MIME_GOOGLE_DOC)
-        } catch (error) {
-          docsError = error instanceof Error ? error.message : 'Erro ao listar documentos.'
-        } finally {
-          docsLoading = false
-          renderPage()
-        }
-      })()
-    })
-
-    root.querySelector<HTMLButtonElement>('#ws-doc-create-btn')?.addEventListener('click', () => {
-      void (async () => {
-        const source = (root.querySelector<HTMLSelectElement>('#ws-doc-source')?.value || 'all') as 'schedules' | 'completed' | 'proofs' | 'all'
-        const customTitle = root.querySelector<HTMLInputElement>('#ws-doc-title')?.value.trim()
-        const { defaultTitle, body } = buildOperationalReportText(source)
-        const title = customTitle || defaultTitle
-        const confirmed = await confirmWorkspaceAction({
-          title: 'Criar novo Google Doc',
-          description: 'Um novo documento será criado na sua conta Google Docs com os dados operacionais atuais.',
-          details: [
-            `Título: ${title}`,
-            `Conteúdo: ${body.split('\n').length} linhas`,
-          ],
-          confirmLabel: 'Criar Google Doc',
-        })
-        if (!confirmed) return
-        try {
-          const created = await createOperationalDoc(title, body)
-          activeDoc = {
-            documentId: created.documentId,
-            title: created.title,
-            text: body,
-            webViewLink: created.webViewLink,
-          }
-          docFiles = [
-            { id: created.documentId, name: created.title, modifiedTime: new Date().toISOString(), webViewLink: created.webViewLink },
-            ...docFiles.filter((d) => d.id !== created.documentId),
-          ]
-          showToast('Google Doc criado com sucesso!')
-          renderPage()
-        } catch (error) {
-          showToast(error instanceof Error ? error.message : 'Erro ao criar Google Doc.')
-        }
-      })()
-    })
-
-    root.querySelectorAll<HTMLButtonElement>('[data-open-doc]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const docId = btn.dataset.openDoc
-        if (!docId) return
-        void (async () => {
-          try {
-            activeDoc = await getDocContent(docId)
-            renderPage()
-          } catch (error) {
-            showToast(error instanceof Error ? error.message : 'Erro ao abrir documento.')
-          }
-        })()
-      })
-    })
-
-    root.querySelector<HTMLButtonElement>('#ws-doc-append-btn')?.addEventListener('click', () => {
-      if (!activeDoc) return
-      const targetDoc = activeDoc
-      const source = (root.querySelector<HTMLSelectElement>('#ws-doc-source')?.value || 'all') as 'schedules' | 'completed' | 'proofs' | 'all'
-      const { body } = buildOperationalReportText(source)
-      void (async () => {
-        const confirmed = await confirmWorkspaceAction({
-          title: 'Anexar relatório ao Google Doc',
-          description: `O resumo selecionado será inserido ao final do documento "${targetDoc.title}".`,
-          details: [`Documento: ${targetDoc.title}`, `Linhas adicionadas: ${body.split('\n').length}`],
-          confirmLabel: 'Anexar ao documento',
-        })
-        if (!confirmed) return
-        try {
-          await appendToOperationalDoc(targetDoc.documentId, body)
-          activeDoc = await getDocContent(targetDoc.documentId)
-          showToast('Conteúdo anexado ao Google Doc!')
-          renderPage()
-        } catch (error) {
-          showToast(error instanceof Error ? error.message : 'Erro ao atualizar Google Doc.')
-        }
-      })()
-    })
-
-    root.querySelector<HTMLButtonElement>('#ws-sheets-list-btn')?.addEventListener('click', () => {
-      void (async () => {
-        sheetsLoading = true
-        sheetsError = ''
-        renderPage()
-        try {
-          sheetFiles = await listWorkspaceFiles(MIME_GOOGLE_SHEET)
-        } catch (error) {
-          sheetsError = error instanceof Error ? error.message : 'Erro ao listar planilhas.'
-        } finally {
-          sheetsLoading = false
-          renderPage()
-        }
-      })()
-    })
-
-    root.querySelector<HTMLButtonElement>('#ws-sheet-create-btn')?.addEventListener('click', () => {
-      const title = root.querySelector<HTMLInputElement>('#ws-sheet-title')?.value.trim() || 'Controle Expresso Horizonte'
-      const tabs = buildSheetTabsData()
-      void (async () => {
-        const confirmed = await confirmWorkspaceAction({
-          title: 'Criar planilha no Google Sheets',
-          description: 'Será criada uma nova planilha na sua conta Google Sheets com abas preenchidas do painel.',
-          details: [
-            `Título: ${title}`,
-            `Abas: ${tabs.map((t) => `${t.title} (${t.rows.length - 1} registros)`).join(', ')}`,
-          ],
-          confirmLabel: 'Criar planilha',
-        })
-        if (!confirmed) return
-        try {
-          const meta = await createControlSpreadsheet(title, tabs)
-          activeSpreadsheet = meta
-          activeSheetTab = meta.sheets[0]?.title ?? ''
-          activeSheetRows = tabs[0]?.rows ?? []
-          sheetFiles = [
-            { id: meta.spreadsheetId, name: meta.title, modifiedTime: new Date().toISOString(), webViewLink: meta.webViewLink },
-            ...sheetFiles.filter((s) => s.id !== meta.spreadsheetId),
-          ]
-          showToast('Planilha criada no Google Sheets!')
-          renderPage()
-        } catch (error) {
-          showToast(error instanceof Error ? error.message : 'Erro ao criar planilha.')
-        }
-      })()
-    })
-
-    root.querySelectorAll<HTMLButtonElement>('[data-open-sheet]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const spreadsheetId = btn.dataset.openSheet
-        if (!spreadsheetId) return
-        void (async () => {
-          sheetValuesLoading = true
-          renderPage()
-          try {
-            const meta = await getSpreadsheetMetadata(spreadsheetId)
-            activeSpreadsheet = meta
-            activeSheetTab = meta.sheets[0]?.title ?? ''
-            activeSheetRows = activeSheetTab ? await getSheetValues(spreadsheetId, activeSheetTab) : []
-          } catch (error) {
-            showToast(error instanceof Error ? error.message : 'Erro ao abrir planilha.')
-          } finally {
-            sheetValuesLoading = false
-            renderPage()
-          }
-        })()
-      })
-    })
-
-    root.querySelector<HTMLSelectElement>('#ws-sheet-tab-select')?.addEventListener('change', (event) => {
-      const nextTab = (event.currentTarget as HTMLSelectElement).value
-      if (!activeSpreadsheet || !nextTab) return
-      activeSheetTab = nextTab
-      void (async () => {
-        sheetValuesLoading = true
-        renderPage()
-        try {
-          activeSheetRows = await getSheetValues(activeSpreadsheet!.spreadsheetId, nextTab)
-        } catch (error) {
-          showToast(error instanceof Error ? error.message : 'Erro ao carregar aba.')
-        } finally {
-          sheetValuesLoading = false
-          renderPage()
-        }
-      })()
-    })
-
-    root.querySelector<HTMLButtonElement>('#ws-sheet-append-btn')?.addEventListener('click', () => {
-      if (!activeSpreadsheet || !activeSheetTab) return
-      const targetSheet = activeSpreadsheet
-      const targetTab = activeSheetTab
-      const exportKind = (root.querySelector<HTMLSelectElement>('#ws-sheet-export-kind')?.value || 'schedules') as 'schedules' | 'completed' | 'proofs'
-      const allTabs = buildSheetTabsData()
-      const chosen = exportKind === 'completed' ? allTabs[1] : exportKind === 'proofs' ? allTabs[2] : allTabs[0]
-      const rowsToAppend = activeSheetRows.length === 0 ? chosen.rows : chosen.rows.slice(1)
-      if (rowsToAppend.length === 0) {
-        showToast('Não há linhas disponíveis nesta categoria para anexar.')
-        return
-      }
-      void (async () => {
-        const confirmed = await confirmWorkspaceAction({
-          title: 'Anexar linhas no Google Sheets',
-          description: `As linhas selecionadas serão adicionadas à aba "${targetTab}" da planilha "${targetSheet.title}".`,
-          details: [
-            `Planilha: ${targetSheet.title}`,
-            `Aba selecionada: ${targetTab}`,
-            `Quantidade de linhas: ${rowsToAppend.length}`,
-          ],
-          confirmLabel: 'Anexar na planilha',
-        })
-        if (!confirmed) return
-        try {
-          await appendRowsToSheet(targetSheet.spreadsheetId, targetTab, rowsToAppend)
-          activeSheetRows = await getSheetValues(targetSheet.spreadsheetId, targetTab)
-          showToast('Linhas adicionadas ao Google Sheets!')
-          renderPage()
-        } catch (error) {
-          showToast(error instanceof Error ? error.message : 'Erro ao anexar linhas.')
-        }
-      })()
     })
   }
 
@@ -1445,18 +700,19 @@ export function initializeWorkspace(
       isDeveloper = devFlag
       unsubToken?.()
       unsubToken = onWorkspaceTokenChange(() => {
+        callbacks.onTokenStateChange?.()
         if (hasGoogleWorkspaceToken(currentUser?.uid)) {
-          void refreshDriveQuotaAndLists()
+          void refreshDriveQuota()
         } else {
           storageInfo = null
-          renderPage()
+          renderDevDrivePanel()
         }
       })
       listenWorkspaceData()
       if (hasGoogleWorkspaceToken(user.uid)) {
-        void refreshDriveQuotaAndLists()
+        void refreshDriveQuota()
       }
-      renderPage()
+      renderDevDrivePanel()
     },
     stop() {
       unsubProofs?.()
@@ -1471,16 +727,15 @@ export function initializeWorkspace(
       isDeveloper = false
       cloudProofs = []
       storageInfo = null
-      docFiles = []
-      activeDoc = null
-      sheetFiles = []
-      activeSpreadsheet = null
-      activeSheetTab = ''
-      activeSheetRows = []
+      renderDevDrivePanel()
     },
-    renderPage,
+    renderDevDrivePanel,
+    connectPersonalDrive,
     uploadTripProofPhoto,
+    deleteProofRecord,
     openPhotoLightbox,
+    getAllProofs,
+    getProofsForSchedule,
     getSharedDriveConfig: () => sharedConfig,
     isSharedDriveReady: () => Boolean(getEffectiveAppsScriptUrl()) && sharedConfig.enabled !== false,
   }

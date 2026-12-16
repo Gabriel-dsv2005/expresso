@@ -220,7 +220,7 @@ service cloud.firestore {
         && signedIn()
         && request.resource.data.keys().hasOnly([
           'scheduleId', 'route', 'company', 'date', 'time', 'prefix', 'notes',
-          'journeys', 'driverUid', 'driverName', 'checkIns', 'report', 'completedAt'
+          'journeys', 'driverUid', 'driverName', 'checkIns', 'report', 'photos', 'completedAt'
         ])
         && request.resource.data.keys().hasAll([
           'scheduleId', 'route', 'company', 'date', 'time', 'prefix', 'notes',
@@ -248,6 +248,8 @@ service cloud.firestore {
         && request.resource.data.journeys.size() <= 30
         && request.resource.data.checkIns is map
         && request.resource.data.checkIns.size() <= 30
+        && (!('photos' in request.resource.data)
+          || (request.resource.data.photos is list && request.resource.data.photos.size() <= 30))
         && request.resource.data.report is map
         && request.resource.data.report.keys().hasOnly([
           'vehicleProblems', 'vehicleProblemsDetails',
@@ -616,7 +618,7 @@ service cloud.firestore {
     match /workspaceConfig/{configId} {
       allow read: if isValidId(configId) && signedIn();
       allow create, update: if isValidId(configId)
-        && isAdmin()
+        && isDeveloper()
         && request.resource.data.keys().hasOnly([
           'enabled', 'appsScriptUrl', 'sharedFolderId', 'sharedFolderUrl', 'ownerName', 'updatedAt'
         ])

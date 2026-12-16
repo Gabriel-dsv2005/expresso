@@ -10,12 +10,25 @@ export type UserProfile = {
 
 export type CheckInStatus = 'pontual' | 'adiantado' | 'atrasado'
 
+export type TripPhotoAttachment = {
+  proofId?: string
+  imageUrl: string
+  fileId?: string
+  hostingMode: PhotoHostingMode
+  hostOwnerName: string
+  caption?: string
+  stageIndex?: number
+  stageLabel?: string
+  uploadedAt?: string
+}
+
 export type JourneyCheckIn = {
   actualTime: string
   status: CheckInStatus
   diffMinutes: number
   justification: string
   recordedAt: string
+  photo?: TripPhotoAttachment | null
 }
 
 export type CompletedTripReport = {
@@ -25,6 +38,7 @@ export type CompletedTripReport = {
   driverName: string
   checkIns: Record<string, JourneyCheckIn>
   report?: TripReportAnswers
+  photos?: TripPhotoAttachment[]
 }
 
 export type YesNoAnswer = 'sim' | 'nao'
@@ -54,6 +68,7 @@ export type CompletedTrip = {
   driverName: string
   checkIns: Record<string, JourneyCheckIn>
   report: TripReportAnswers
+  photos?: TripPhotoAttachment[]
   completedAt: Timestamp | null
   completedAtIso?: string
   storageSource?: 'collection' | 'schedule' | 'local'

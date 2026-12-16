@@ -11,6 +11,7 @@ import type {
   PhotoHostingMode,
   Schedule,
   SharedDriveConfig,
+  TripPhotoAttachment,
   TripProof,
   TripReportAnswers,
   UserProfile,
@@ -28,6 +29,32 @@ function parseJourneys(raw: unknown): Journey[] {
     : []
 }
 
+function parsePhotoAttachment(value: unknown): TripPhotoAttachment | null {
+  if (!value || typeof value !== 'object') return null
+  const record = value as Record<string, unknown>
+  if (typeof record.imageUrl !== 'string' || !record.imageUrl) return null
+  const hostingMode: PhotoHostingMode =
+    record.hostingMode === 'own-drive' || record.hostingMode === 'shared-drive' ? record.hostingMode : 'link'
+  return {
+    ...(typeof record.proofId === 'string' && record.proofId ? { proofId: record.proofId } : {}),
+    imageUrl: record.imageUrl,
+    ...(typeof record.fileId === 'string' && record.fileId ? { fileId: record.fileId } : {}),
+    hostingMode,
+    hostOwnerName: typeof record.hostOwnerName === 'string' ? record.hostOwnerName : '',
+    ...(typeof record.caption === 'string' && record.caption ? { caption: record.caption } : {}),
+    ...(typeof record.stageIndex === 'number' && Number.isFinite(record.stageIndex) ? { stageIndex: Math.trunc(record.stageIndex) } : {}),
+    ...(typeof record.stageLabel === 'string' && record.stageLabel ? { stageLabel: record.stageLabel } : {}),
+    ...(typeof record.uploadedAt === 'string' && record.uploadedAt ? { uploadedAt: record.uploadedAt } : {}),
+  }
+}
+
+function parsePhotoAttachments(raw: unknown): TripPhotoAttachment[] {
+  if (!Array.isArray(raw)) return []
+  return raw
+    .map(parsePhotoAttachment)
+    .filter((item): item is TripPhotoAttachment => item !== null)
+}
+
 function parseCheckIn(value: unknown): JourneyCheckIn | null {
   if (!value || typeof value !== 'object') return null
   const record = value as Record<string, unknown>
@@ -37,12 +64,14 @@ function parseCheckIn(value: unknown): JourneyCheckIn | null {
   const diffMinutes = typeof record.diffMinutes === 'number' && Number.isFinite(record.diffMinutes)
     ? Math.trunc(record.diffMinutes)
     : 0
+  const photo = parsePhotoAttachment(record.photo)
   return {
     actualTime: record.actualTime,
     status,
     diffMinutes,
     justification: typeof record.justification === 'string' ? record.justification : '',
     recordedAt: typeof record.recordedAt === 'string' ? record.recordedAt : '',
+    ...(photo ? { photo } : {}),
   }
 }
 
@@ -61,14 +90,18 @@ function parseCompletedReports(raw: unknown): CompletedTripReport[] {
   if (!Array.isArray(raw)) return []
   return raw
     .filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === 'object')
-    .map((item, index) => ({
-      id: typeof item.id === 'string' && item.id ? item.id : `report-${index}`,
-      completedAt: typeof item.completedAt === 'string' ? item.completedAt : '',
-      ...(typeof item.driverUid === 'string' && item.driverUid ? { driverUid: item.driverUid } : {}),
-      driverName: typeof item.driverName === 'string' ? item.driverName : 'Motorista',
-      checkIns: parseCheckInsMap(item.checkIns),
-      ...(item.report && typeof item.report === 'object' ? { report: parseReportAnswers(item.report) } : {}),
-    }))
+    .map((item, index) => {
+      const photos = parsePhotoAttachments(item.photos)
+      return {
+        id: typeof item.id === 'string' && item.id ? item.id : `report-${index}`,
+        completedAt: typeof item.completedAt === 'string' ? item.completedAt : '',
+        ...(typeof item.driverUid === 'string' && item.driverUid ? { driverUid: item.driverUid } : {}),
+        driverName: typeof item.driverName === 'string' ? item.driverName : 'Motorista',
+        checkIns: parseCheckInsMap(item.checkIns),
+        ...(item.report && typeof item.report === 'object' ? { report: parseReportAnswers(item.report) } : {}),
+        ...(photos.length > 0 ? { photos } : {}),
+      }
+    })
 }
 
 function parseYesNo(value: unknown): YesNoAnswer {
@@ -135,6 +168,7 @@ export function getCompletedTrip(snapshot: { id: string; data: () => DocumentDat
     ? (data.completedAt as Timestamp)
     : null
 
+  const photos = parsePhotoAttachments(data.photos)
   return {
     id: snapshot.id,
     scheduleId: typeof data.scheduleId === 'string' ? data.scheduleId : '',
@@ -149,6 +183,7 @@ export function getCompletedTrip(snapshot: { id: string; data: () => DocumentDat
     driverName: typeof data.driverName === 'string' ? data.driverName : 'Motorista',
     checkIns: parseCheckInsMap(data.checkIns),
     report: parseReportAnswers(data.report),
+    ...(photos.length > 0 ? { photos } : {}),
     completedAt,
   }
 }

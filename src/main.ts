@@ -13,6 +13,7 @@ import type {
   MessageReplyRef,
   PhotoHostingMode,
   Schedule,
+  TripPhotoAttachment,
   TripReportAnswers,
   UserProfile,
   YesNoAnswer,
@@ -113,8 +114,8 @@ let scheduleMentionRulesPending = false
 let activeView: AppView = 'available'
 let scheduleEditorReturnView: AppView = 'available'
 let restoredEditingScheduleId: string | null = null
-let activeAdminPanel: 'schedules' | 'conversations' = 'schedules'
-let activeAdminScheduleTab: 'in-use' | 'free' | 'completed' = 'in-use'
+let activeAdminPanel: 'schedules' | 'conversations' | 'dev-drive' = 'schedules'
+let activeAdminScheduleTab: 'in-use' | 'free' | 'completed' | 'proofs' = 'in-use'
 let authMode: 'login' | 'signup' = 'login'
 let setupUser: User | null = null
 let registrationInProgress = false
@@ -144,6 +145,12 @@ let conversationsReady = false
 let activeReplyTo: MessageReplyRef | null = null
 let pendingPhotoFile: File | null = null
 let pendingPhotoPreviewUrl: string | null = null
+let pendingCheckInPhotoFile: File | null = null
+let pendingCheckInPhotoPreviewUrl: string | null = null
+let existingCheckInPhoto: TripPhotoAttachment | null = null
+let pendingReportPhotoFile: File | null = null
+let pendingReportPhotoPreviewUrl: string | null = null
+let stagedReportPhotos: TripPhotoAttachment[] = []
 let editingGroupId: string | null = null
 let mentionPopoverMatches: UserProfile[] = []
 let mentionPopoverActiveIndex = 0
@@ -198,8 +205,14 @@ initializeThemeToggle(() => visualPro.resetToDefaultIfPro())
 const announcements = initializeAnnouncements(showToast)
 const privacySupport = initializePrivacySupport(showToast)
 const workspaceUi = initializeWorkspace(showToast, {
-  getSchedules: () => schedules,
-  getCompletedTrips: () => getAllCompletedTrips('team'),
+  onProofsChange: () => {
+    render()
+    if (reportDialog.open && activeReportScheduleId) {
+      const openSchedule = schedules.find((item) => item.id === activeReportScheduleId)
+      if (openSchedule) renderReportExistingPhotos(openSchedule)
+    }
+  },
+  onTokenStateChange: () => refreshDriveConnectHints(),
 })
 
 function syncSessionUiStorage() {
@@ -350,6 +363,8 @@ function setPrefixPickerOpen(open: boolean) {
   prefixOptions.hidden = !open
   prefixInput.setAttribute('aria-expanded', String(open))
   prefixToggle.setAttribute('aria-expanded', String(open))
+  prefixOptions.closest('.schedule-editor-card')?.classList.toggle('is-dropdown-open', open)
+  prefixOptions.closest('.schedule-editor-main')?.classList.toggle('is-dropdown-open', open)
   if (!open) {
     activePrefixIndex = -1
     prefixInput.removeAttribute('aria-activedescendant')
@@ -618,6 +633,7 @@ function getAllCompletedTrips(scope: 'mine' | 'team' = 'team'): CompletedTrip[] 
         driverName: report.driverName,
         checkIns: report.checkIns,
         report: report.report,
+        photos: report.photos ?? [],
         completedAt: null,
         completedAtIso: report.completedAt,
         storageSource: 'schedule',
@@ -884,6 +900,59 @@ function clearPendingPhoto() {
   const previewRow = document.querySelector<HTMLDivElement>('#chat-photo-preview-row')
   if (fileInput) fileInput.value = ''
   if (previewRow) previewRow.classList.add('is-hidden')
+}
+
+function clearPendingCheckInPhoto() {
+  pendingCheckInPhotoFile = null
+  if (pendingCheckInPhotoPreviewUrl) {
+    URL.revokeObjectURL(pendingCheckInPhotoPreviewUrl)
+    pendingCheckInPhotoPreviewUrl = null
+  }
+  const fileInput = document.querySelector<HTMLInputElement>('#checkin-photo-file')
+  const previewRow = document.querySelector<HTMLDivElement>('#checkin-photo-preview-row')
+  if (fileInput) fileInput.value = ''
+  if (previewRow) previewRow.classList.add('is-hidden')
+}
+
+function clearPendingReportPhoto() {
+  pendingReportPhotoFile = null
+  if (pendingReportPhotoPreviewUrl) {
+    URL.revokeObjectURL(pendingReportPhotoPreviewUrl)
+    pendingReportPhotoPreviewUrl = null
+  }
+  const fileInput = document.querySelector<HTMLInputElement>('#report-photo-file')
+  const previewRow = document.querySelector<HTMLDivElement>('#report-photo-preview-row')
+  if (fileInput) fileInput.value = ''
+  if (previewRow) previewRow.classList.add('is-hidden')
+}
+
+function refreshDriveConnectHints() {
+  const connected = hasGoogleWorkspaceToken(currentUser?.uid)
+  const sharedReady = workspaceUi.isSharedDriveReady()
+  const ownerLabel = workspaceUi.getSharedDriveConfig().ownerName || 'Desenvolvimento'
+
+  const updateConnectButton = (selector: string) => {
+    const btn = document.querySelector<HTMLButtonElement>(selector)
+    if (!btn) return
+    btn.textContent = connected ? 'Drive pessoal conectado ✓' : 'Conectar meu Drive'
+    btn.classList.toggle('is-active', connected)
+  }
+  updateConnectButton('#chat-connect-drive-btn')
+  updateConnectButton('#checkin-connect-drive-btn')
+  updateConnectButton('#report-connect-drive-btn')
+
+  const storageText = connected
+    ? 'Google Drive pessoal conectado · se faltar espaço, usa o Drive reserva automaticamente.'
+    : sharedReady
+      ? `Sem Drive conectado agora · usa o Drive reserva (${ownerLabel}) ou clique em Conectar meu Drive.`
+      : 'Clique em "Conectar meu Drive" para salvar a foto no seu Google Drive.'
+
+  const chatHint = document.querySelector<HTMLElement>('#chat-photo-storage-hint')
+  if (chatHint) chatHint.textContent = storageText
+  const checkInHint = document.querySelector<HTMLElement>('#checkin-photo-hint')
+  if (checkInHint) checkInHint.textContent = `Anexo opcional da saída. ${storageText}`
+  const reportHint = document.querySelector<HTMLElement>('#report-photo-hint')
+  if (reportHint) reportHint.textContent = `Fotos das saídas e fotos extras enviadas aqui vão para Escalas concluídas e Painel administrativo. ${storageText}`
 }
 
 function closeMentionPopover() {
@@ -1305,6 +1374,83 @@ function currentLocalTimeInput(): string {
   return `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`
 }
 
+function collectTripPhotos(
+  trip: Pick<CompletedTrip, 'scheduleId' | 'checkIns' | 'photos'>,
+  extraPhotos: TripPhotoAttachment[] = [],
+): TripPhotoAttachment[] {
+  const byKey = new Map<string, TripPhotoAttachment>()
+  const push = (photo: TripPhotoAttachment | null | undefined) => {
+    if (!photo?.imageUrl) return
+    const key = photo.fileId || photo.imageUrl
+    if (!byKey.has(key)) byKey.set(key, photo)
+  }
+  for (const p of trip.photos ?? []) push(p)
+  for (const [stageKey, checkIn] of Object.entries(trip.checkIns)) {
+    if (checkIn?.photo) {
+      push({
+        ...checkIn.photo,
+        stageIndex: checkIn.photo.stageIndex ?? Number(stageKey),
+      })
+    }
+  }
+  for (const proof of workspaceUi.getProofsForSchedule(trip.scheduleId)) {
+    push({
+      proofId: proof.id,
+      imageUrl: proof.imageUrl,
+      fileId: proof.driveFileId,
+      hostingMode: proof.hostingMode,
+      hostOwnerName: proof.hostOwnerName,
+      caption: proof.caption,
+      uploadedAt: proof.createdAtIso || '',
+    })
+  }
+  for (const extra of extraPhotos) push(extra)
+  return [...byKey.values()]
+}
+
+function renderTripProofsStripHtml(
+  photos: TripPhotoAttachment[],
+  route: string,
+  driverName: string,
+): string {
+  if (photos.length === 0) return ''
+  return `
+    <div class="trip-proofs-section">
+      <div class="trip-proofs-head">
+        <span class="section-kicker">COMPROVANTES EM FOTO (${photos.length})</span>
+      </div>
+      <div class="trip-proofs-grid">
+        ${photos.map((photo, idx) => {
+          const title = photo.stageLabel || photo.caption || `${route} · Foto ${idx + 1}`
+          const hostLabel = photo.hostingMode === 'own-drive'
+            ? `Drive de ${photo.hostOwnerName || driverName}`
+            : `Drive compartilhado (${photo.hostOwnerName || 'Desenvolvimento'})`
+          const extUrl = photo.fileId
+            ? `https://drive.google.com/file/d/${encodeURIComponent(photo.fileId)}/view`
+            : photo.imageUrl
+          return `
+            <article class="trip-proof-thumb-card">
+              <button
+                type="button"
+                class="trip-proof-thumb-btn"
+                data-open-lightbox-url="${escapeHtml(photo.imageUrl)}"
+                data-open-lightbox-title="${escapeHtml(title)}"
+                data-open-lightbox-meta="${escapeHtml(`${driverName} · ${hostLabel}`)}"
+                data-open-lightbox-ext="${escapeHtml(extUrl)}"
+              >
+                <img src="${escapeHtml(photo.imageUrl)}" alt="${escapeHtml(title)}" loading="lazy">
+              </button>
+              <div class="trip-proof-thumb-meta">
+                <strong>${escapeHtml(title)}</strong>
+                <small>${escapeHtml(hostLabel)}</small>
+                <a class="text-button" href="${escapeHtml(extUrl)}" target="_blank" rel="noopener noreferrer">Abrir no Drive</a>
+              </div>
+            </article>`
+        }).join('')}
+      </div>
+    </div>`
+}
+
 function renderCompletedTripCard(trip: CompletedTrip, options: { showDriver: boolean; canDelete: boolean }): string {
   const entries = trip.journeys.map((journey, index) => ({
     journey,
@@ -1341,15 +1487,26 @@ function renderCompletedTripCard(trip: CompletedTrip, options: { showDriver: boo
           <span class="checkin-badge pending">Não registrado</span>
         </div>`
     }
+    const stageExt = checkIn.photo?.fileId
+      ? `https://drive.google.com/file/d/${encodeURIComponent(checkIn.photo.fileId)}/view`
+      : (checkIn.photo?.imageUrl || '')
     return `
       <div class="admin-journey-row recorded">
         <div class="admin-journey-place"><time>${escapeHtml(journey.time)}</time><span>${escapeHtml(journey.note)}</span></div>
         <div class="admin-journey-result">
-          <span class="checkin-badge ${escapeHtml(checkIn.status)}">Saiu ${escapeHtml(checkIn.actualTime)} · ${escapeHtml(formatPunctualityLabel(checkIn.status, checkIn.diffMinutes))}</span>
+          <div class="admin-journey-badges">
+            <span class="checkin-badge ${escapeHtml(checkIn.status)}">Saiu ${escapeHtml(checkIn.actualTime)} · ${escapeHtml(formatPunctualityLabel(checkIn.status, checkIn.diffMinutes))}</span>
+            ${checkIn.photo?.imageUrl
+              ? `<button type="button" class="stage-photo-chip" data-open-lightbox-url="${escapeHtml(checkIn.photo.imageUrl)}" data-open-lightbox-title="${escapeHtml(`${trip.route} · ${journey.time} ${journey.note}`)}" data-open-lightbox-meta="${escapeHtml(`${trip.driverName} · Saída às ${checkIn.actualTime}`)}" data-open-lightbox-ext="${escapeHtml(stageExt)}">📷 Ver foto</button>`
+              : ''}
+          </div>
           ${checkIn.justification ? `<p class="admin-journey-justification"><strong>Justificativa:</strong> ${escapeHtml(checkIn.justification)}</p>` : ''}
         </div>
       </div>`
   }).join('')
+
+  const tripPhotos = collectTripPhotos(trip)
+  const proofsHtml = renderTripProofsStripHtml(tripPhotos, trip.route, trip.driverName)
 
   return `
     <article class="completed-trip-card ${trip.report.safetyIssue === 'sim' ? 'has-safety-alert' : ''}">
@@ -1366,6 +1523,7 @@ function renderCompletedTripCard(trip: CompletedTrip, options: { showDriver: boo
             ${pontualCount > 0 ? `<span class="checkin-badge pontual">${pontualCount} pontual</span>` : ''}
             ${adiantadoCount > 0 ? `<span class="checkin-badge adiantado">${adiantadoCount} adiantado</span>` : ''}
             ${atrasadoCount > 0 ? `<span class="checkin-badge atrasado">${atrasadoCount} atrasado</span>` : ''}
+            ${tripPhotos.length > 0 ? `<span class="checkin-badge stage-photo-count">📷 ${tripPhotos.length} ${tripPhotos.length === 1 ? 'foto' : 'fotos'}</span>` : ''}
             ${trip.report.safetyIssue === 'sim' ? '<span class="safety-alert-badge">Alerta de segurança · Não continuar</span>' : ''}
           </div>
         </div>
@@ -1390,6 +1548,8 @@ function renderCompletedTripCard(trip: CompletedTrip, options: { showDriver: boo
       <div class="admin-journey-tracking">
         ${stagesHtml}
       </div>
+
+      ${proofsHtml}
     </article>`
 }
 
@@ -1433,13 +1593,16 @@ function renderAdminSchedules() {
   const inUseSchedules = sortSchedules(schedules.filter((schedule) => Boolean(schedule.assignedUid) && schedule.status !== 'completed'))
   const freeSchedules = sortSchedules(schedules.filter((schedule) => !schedule.assignedUid && schedule.status !== 'completed'))
   const allCompleted = getAllCompletedTrips('team')
+  const allProofs = workspaceUi.getAllProofs()
 
   const inUseButton = document.querySelector<HTMLButtonElement>('#admin-filter-in-use')
   const freeButton = document.querySelector<HTMLButtonElement>('#admin-filter-free')
   const completedButton = document.querySelector<HTMLButtonElement>('#admin-filter-completed')
+  const proofsButton = document.querySelector<HTMLButtonElement>('#admin-filter-proofs')
   const inUseCountEl = document.querySelector<HTMLElement>('#admin-in-use-count')
   const freeCountEl = document.querySelector<HTMLElement>('#admin-free-count')
   const completedCountEl = document.querySelector<HTMLElement>('#admin-completed-count')
+  const proofsCountEl = document.querySelector<HTMLElement>('#admin-proofs-count')
   const kickerEl = document.querySelector<HTMLElement>('#admin-schedules-kicker')
   const titleEl = document.querySelector<HTMLElement>('#admin-schedules-title')
   const countEl = document.querySelector<HTMLElement>('#admin-schedule-count')
@@ -1447,6 +1610,7 @@ function renderAdminSchedules() {
   if (inUseCountEl) inUseCountEl.textContent = String(inUseSchedules.length)
   if (freeCountEl) freeCountEl.textContent = String(freeSchedules.length)
   if (completedCountEl) completedCountEl.textContent = String(allCompleted.length)
+  if (proofsCountEl) proofsCountEl.textContent = String(allProofs.length)
   if (inUseButton) {
     inUseButton.classList.toggle('active', activeAdminScheduleTab === 'in-use')
     inUseButton.setAttribute('aria-selected', String(activeAdminScheduleTab === 'in-use'))
@@ -1458,6 +1622,62 @@ function renderAdminSchedules() {
   if (completedButton) {
     completedButton.classList.toggle('active', activeAdminScheduleTab === 'completed')
     completedButton.setAttribute('aria-selected', String(activeAdminScheduleTab === 'completed'))
+  }
+  if (proofsButton) {
+    proofsButton.classList.toggle('active', activeAdminScheduleTab === 'proofs')
+    proofsButton.setAttribute('aria-selected', String(activeAdminScheduleTab === 'proofs'))
+  }
+
+  if (activeAdminScheduleTab === 'proofs') {
+    if (kickerEl) kickerEl.textContent = 'COMPROVANTES DE VIAGEM'
+    if (titleEl) titleEl.textContent = 'Fotos e comprovantes enviados pela equipe'
+    if (countEl) countEl.textContent = `${allProofs.length} ${allProofs.length === 1 ? 'foto' : 'fotos'}`
+
+    if (allProofs.length === 0) {
+      list.innerHTML = '<div class="empty-state"><span class="empty-icon">📷</span><h3>Nenhum comprovante enviado ainda</h3><p>Quando os motoristas anexarem fotos em Minhas escalas (saída ou relatório final) ou nos grupos, todas aparecerão aqui.</p></div>'
+      return
+    }
+    list.innerHTML = `<div class="workspace-proof-gallery">${allProofs.map((proof) => {
+      const when = proof.createdAt
+        ? new Intl.DateTimeFormat('pt-BR', { dateStyle: 'short', timeStyle: 'short' }).format(proof.createdAt.toDate())
+        : proof.createdAtIso
+          ? new Intl.DateTimeFormat('pt-BR', { dateStyle: 'short', timeStyle: 'short' }).format(new Date(proof.createdAtIso))
+          : 'Agora'
+      const hostLabel = proof.hostingMode === 'own-drive'
+        ? `Drive de ${proof.hostOwnerName || proof.driverName}`
+        : `Drive compartilhado (${proof.hostOwnerName || 'Desenvolvimento'})`
+      const extUrl = proof.driveFileId
+        ? `https://drive.google.com/file/d/${encodeURIComponent(proof.driveFileId)}/view`
+        : proof.imageUrl
+      const title = proof.route ? `Linha ${proof.route}${proof.prefix ? ` · Carro ${proof.prefix}` : ''}` : 'Comprovante de viagem'
+      return `
+        <article class="proof-card">
+          <button
+            type="button"
+            class="proof-thumb-btn"
+            data-open-lightbox-url="${escapeHtml(proof.imageUrl)}"
+            data-open-lightbox-title="${escapeHtml(title)}"
+            data-open-lightbox-meta="${escapeHtml(`${proof.driverName}${proof.caption ? ` — ${proof.caption}` : ''}`)}"
+            data-open-lightbox-ext="${escapeHtml(extUrl)}"
+          >
+            <img src="${escapeHtml(proof.imageUrl)}" alt="Comprovante ${escapeHtml(proof.route || proof.driverName)}" loading="lazy">
+          </button>
+          <div class="proof-card-body">
+            <div class="proof-card-meta">
+              <strong>${escapeHtml(proof.driverName)}</strong>
+              <time>${escapeHtml(when)}</time>
+            </div>
+            <p class="proof-card-route">${escapeHtml(title)}</p>
+            ${proof.caption ? `<p class="proof-card-caption">${escapeHtml(proof.caption)}</p>` : ''}
+            <small class="proof-card-host">${escapeHtml(hostLabel)}</small>
+            <div class="proof-card-actions">
+              <a class="text-button" href="${escapeHtml(extUrl)}" target="_blank" rel="noopener noreferrer">Abrir no Drive</a>
+              <button type="button" class="text-button danger-text" data-delete-proof="${escapeHtml(proof.id)}">Excluir</button>
+            </div>
+          </div>
+        </article>`
+    }).join('')}</div>`
+    return
   }
 
   if (activeAdminScheduleTab === 'completed') {
@@ -1535,6 +1755,9 @@ function renderAdminSchedules() {
             <span class="checkin-badge pending">Aguardando saída</span>
           </div>`
       }
+      const extUrl = checkIn.photo?.fileId
+        ? `https://drive.google.com/file/d/${encodeURIComponent(checkIn.photo.fileId)}/view`
+        : (checkIn.photo?.imageUrl || '')
       return `
         <div class="admin-journey-row recorded">
           <div class="admin-journey-place">
@@ -1542,11 +1765,25 @@ function renderAdminSchedules() {
             <span>${escapeHtml(journey.note)}</span>
           </div>
           <div class="admin-journey-result">
-            <span class="checkin-badge ${escapeHtml(checkIn.status)}">Saiu ${escapeHtml(checkIn.actualTime)} · ${escapeHtml(formatPunctualityLabel(checkIn.status, checkIn.diffMinutes))}</span>
+            <div class="admin-journey-badges">
+              <span class="checkin-badge ${escapeHtml(checkIn.status)}">Saiu ${escapeHtml(checkIn.actualTime)} · ${escapeHtml(formatPunctualityLabel(checkIn.status, checkIn.diffMinutes))}</span>
+              ${checkIn.photo?.imageUrl
+                ? `<button type="button" class="stage-photo-chip" data-open-lightbox-url="${escapeHtml(checkIn.photo.imageUrl)}" data-open-lightbox-title="${escapeHtml(`${schedule.route} · ${journey.time} ${journey.note}`)}" data-open-lightbox-meta="${escapeHtml(`${schedule.assignedName || 'Motorista'} · Saída às ${checkIn.actualTime}`)}" data-open-lightbox-ext="${escapeHtml(extUrl)}">📷 Ver foto</button>`
+                : ''}
+            </div>
             ${checkIn.justification ? `<p class="admin-journey-justification"><strong>Justificativa:</strong> ${escapeHtml(checkIn.justification)}</p>` : ''}
           </div>
         </div>`
     }).join('')
+
+    const activeSchedulePhotos = collectTripPhotos({
+      scheduleId: schedule.id,
+      checkIns: schedule.checkIns,
+      photos: [],
+    })
+    const scheduleProofsHtml = activeSchedulePhotos.length > 0
+      ? renderTripProofsStripHtml(activeSchedulePhotos, schedule.route, schedule.assignedName || 'Equipe')
+      : ''
 
     const allStagesRecorded = schedule.journeys.length > 0 && recordedEntries.length === schedule.journeys.length
     const archivedReportsHtml = schedule.completedReports.length > 0
@@ -1590,6 +1827,7 @@ function renderAdminSchedules() {
         <div class="admin-journey-tracking">
           ${journeyTrackingHtml}
         </div>
+        ${scheduleProofsHtml}
         ${archivedReportsHtml}
       </article>`
   }).join('')
@@ -1700,6 +1938,10 @@ async function activateUserSession(user: User, profile: UserProfile) {
     legacyChatMessages = []
     clearReplyPreview()
     clearPendingPhoto()
+    clearPendingCheckInPhoto()
+    clearPendingReportPhoto()
+    existingCheckInPhoto = null
+    stagedReportPhotos = []
     closeMentionPopover()
     updateNotificationButtonsUi()
     document.querySelector<HTMLElement>('#driver-chat-kicker')!.textContent = 'CONVERSA'
@@ -1719,12 +1961,16 @@ async function activateUserSession(user: User, profile: UserProfile) {
     document.querySelector<HTMLElement>('#user-role')!.textContent =
       isDeveloper ? 'DESENVOLVEDOR' : isAdmin ? 'ADMINISTRADOR' : 'MOTORISTA'
     document.querySelector<HTMLButtonElement>('#admin-nav')!.classList.toggle('is-hidden', !isAdmin)
+    document.querySelector<HTMLButtonElement>('#admin-dev-drive-tab')!.classList.toggle('is-hidden', !isDeveloper)
     scheduleEditorNav.classList.toggle('is-hidden', !isAdmin)
 
     const savedSession = loadSessionUiState()
     const cookieView = getCookie(COOKIE_LAST_VIEW)
     if (savedSession?.activeAdminPanel) {
       activeAdminPanel = savedSession.activeAdminPanel
+    }
+    if (!isDeveloper && activeAdminPanel === 'dev-drive') {
+      activeAdminPanel = 'schedules'
     }
     if (savedSession?.activeAdminScheduleTab) {
       activeAdminScheduleTab = savedSession.activeAdminScheduleTab
@@ -2177,7 +2423,6 @@ function render() {
   document.querySelector('#transit-page')!.classList.toggle('is-hidden', !isTransitView)
   document.querySelector('#announcements-page')!.classList.toggle('is-hidden', activeView !== 'announcements')
   document.querySelector('#chat-page')!.classList.toggle('is-hidden', activeView !== 'chat')
-  document.querySelector('#workspace-page')!.classList.toggle('is-hidden', activeView !== 'workspace')
   document.querySelector('#visual-pro-page')!.classList.toggle('is-hidden', activeView !== 'visual-pro')
   document.querySelector('#privacy-page')!.classList.toggle('is-hidden', activeView !== 'privacy')
   document.querySelector('#admin-page')!.classList.toggle('is-hidden', activeView !== 'admin')
@@ -2190,7 +2435,6 @@ function render() {
     transit: 'Horários Transcol',
     announcements: 'Atualizações',
     chat: 'Conversas e Grupos',
-    workspace: 'Drive, Docs & Sheets',
     'visual-pro': 'Visual Pro',
     privacy: 'Privacidade e Contato',
     admin: 'Painel administrativo',
@@ -2208,10 +2452,6 @@ function render() {
     }
     renderMentionPicker()
     renderScheduleEditorSummary()
-    return
-  }
-  if (activeView === 'workspace') {
-    workspaceUi.renderPage()
     return
   }
   if (activeView === 'visual-pro') {
@@ -2232,14 +2472,7 @@ function render() {
       tab.classList.toggle('active', active)
       tab.setAttribute('aria-selected', String(active))
     })
-    const hintEl = document.querySelector<HTMLElement>('#chat-photo-storage-hint')
-    if (hintEl) {
-      hintEl.textContent = hasGoogleWorkspaceToken()
-        ? 'Google Drive pessoal conectado · se faltar espaço, usa automaticamente o Drive compartilhado.'
-        : workspaceUi.isSharedDriveReady()
-          ? 'Sem Google Drive pessoal conectado agora · usará o Drive compartilhado (ou conecte na aba Drive, Docs & Sheets).'
-          : 'Conecte seu Google Drive ou configure o Drive compartilhado na aba Drive, Docs & Sheets.'
-    }
+    refreshDriveConnectHints()
     renderDirectContacts('#direct-contacts')
     renderChatMessages()
     return
@@ -2250,15 +2483,26 @@ function render() {
       render()
       return
     }
+    if (!isDeveloper && activeAdminPanel === 'dev-drive') {
+      activeAdminPanel = 'schedules'
+    }
+    const devTab = document.querySelector<HTMLButtonElement>('#admin-dev-drive-tab')!
+    devTab.classList.toggle('is-hidden', !isDeveloper)
     document.querySelector<HTMLElement>('#admin-schedules-panel')!.classList.toggle('is-hidden', activeAdminPanel !== 'schedules')
     document.querySelector<HTMLElement>('#admin-conversations-panel')!.classList.toggle('is-hidden', activeAdminPanel !== 'conversations')
+    document.querySelector<HTMLElement>('#admin-dev-drive-panel')!.classList.toggle('is-hidden', !(isDeveloper && activeAdminPanel === 'dev-drive'))
     document.querySelector<HTMLButtonElement>('#admin-schedules-tab')!.classList.toggle('active', activeAdminPanel === 'schedules')
     document.querySelector<HTMLButtonElement>('#admin-conversations-tab')!.classList.toggle('active', activeAdminPanel === 'conversations')
+    devTab.classList.toggle('active', isDeveloper && activeAdminPanel === 'dev-drive')
     document.querySelector<HTMLButtonElement>('#admin-schedules-tab')!.setAttribute('aria-selected', String(activeAdminPanel === 'schedules'))
     document.querySelector<HTMLButtonElement>('#admin-conversations-tab')!.setAttribute('aria-selected', String(activeAdminPanel === 'conversations'))
+    devTab.setAttribute('aria-selected', String(isDeveloper && activeAdminPanel === 'dev-drive'))
     renderAdminSchedules()
     renderDirectContacts('#admin-contacts')
     renderChatMessages()
+    if (isDeveloper && activeAdminPanel === 'dev-drive') {
+      workspaceUi.renderDevDrivePanel()
+    }
     return
   }
   if (isTransitView) {
@@ -2303,6 +2547,9 @@ function render() {
         }
         const checkIn = schedule.checkIns[String(index)]
         const canCheckIn = index === firstUnrecordedIndex
+        const stageExt = checkIn?.photo?.fileId
+          ? `https://drive.google.com/file/d/${encodeURIComponent(checkIn.photo.fileId)}/view`
+          : (checkIn?.photo?.imageUrl || '')
         return `
           <div class="journey-item journey-item-checklist ${checkIn ? 'is-recorded' : ''}">
             <time>${escapeHtml(journey.time)}</time>
@@ -2312,6 +2559,9 @@ function render() {
                 ${checkIn
                   ? `<div class="journey-checkin-actions">
                       <span class="checkin-badge ${escapeHtml(checkIn.status)}">Saiu ${escapeHtml(checkIn.actualTime)} · ${escapeHtml(formatPunctualityLabel(checkIn.status, checkIn.diffMinutes))}</span>
+                      ${checkIn.photo?.imageUrl
+                        ? `<button type="button" class="stage-photo-chip" data-open-lightbox-url="${escapeHtml(checkIn.photo.imageUrl)}" data-open-lightbox-title="${escapeHtml(`${schedule.route} · ${journey.time} ${journey.note}`)}" data-open-lightbox-meta="${escapeHtml(`${currentProfile?.displayName || 'Motorista'} · Saída às ${checkIn.actualTime}`)}" data-open-lightbox-ext="${escapeHtml(stageExt)}">📷 Ver foto</button>`
+                        : ''}
                       <button type="button" class="checkin-edit-button" data-checkin-schedule="${escapeHtml(schedule.id)}" data-checkin-index="${index}">Editar</button>
                     </div>`
                   : canCheckIn
@@ -2643,6 +2893,17 @@ journeyFields.addEventListener('click', (event) => {
 })
 scheduleList.addEventListener('click', (event) => {
   const target = event.target as HTMLElement
+  const lightboxBtn = target.closest<HTMLButtonElement>('[data-open-lightbox-url]')
+  if (lightboxBtn?.dataset.openLightboxUrl) {
+    workspaceUi.openPhotoLightbox({
+      imageUrl: lightboxBtn.dataset.openLightboxUrl,
+      title: lightboxBtn.dataset.openLightboxTitle || 'Comprovante da viagem',
+      meta: lightboxBtn.dataset.openLightboxMeta || '',
+      externalUrl: lightboxBtn.dataset.openLightboxExt || lightboxBtn.dataset.openLightboxUrl,
+    })
+    return
+  }
+
   const openButton = target.closest<HTMLButtonElement>('[data-open-dialog]')
   if (openButton) {
     openScheduleEditor(undefined, 'available')
@@ -2791,8 +3052,56 @@ function buildReportText(
   return lines.join('\n')
 }
 
+function renderReportExistingPhotos(schedule: Schedule) {
+  const container = document.querySelector<HTMLDivElement>('#report-existing-photos')
+  if (!container) return
+  const allCurrentRecorded = schedule.journeys.length > 0 &&
+    schedule.journeys.every((_, index) => Boolean(schedule.checkIns[String(index)]))
+  const latestArchived = schedule.completedReports[schedule.completedReports.length - 1]
+  const displayCheckIns = allCurrentRecorded
+    ? schedule.checkIns
+    : (latestArchived?.checkIns ?? schedule.checkIns)
+
+  const photos = collectTripPhotos(
+    {
+      scheduleId: schedule.id,
+      checkIns: displayCheckIns,
+      photos: latestArchived?.photos ?? [],
+    },
+    stagedReportPhotos,
+  )
+  if (photos.length === 0) {
+    container.innerHTML = '<p class="dialog-photo-empty">Nenhuma foto anexada ainda para esta viagem.</p>'
+    return
+  }
+  container.innerHTML = photos.map((photo, idx) => {
+    const label = photo.stageLabel || photo.caption || `Foto ${idx + 1}`
+    const extUrl = photo.fileId
+      ? `https://drive.google.com/file/d/${encodeURIComponent(photo.fileId)}/view`
+      : photo.imageUrl
+    return `
+      <button
+        type="button"
+        class="report-existing-photo-chip"
+        data-open-lightbox-url="${escapeHtml(photo.imageUrl)}"
+        data-open-lightbox-title="${escapeHtml(`${schedule.route} · ${label}`)}"
+        data-open-lightbox-meta="${escapeHtml(`${currentProfile?.displayName || schedule.assignedName || 'Motorista'}`)}"
+        data-open-lightbox-ext="${escapeHtml(extUrl)}"
+      >
+        <img src="${escapeHtml(photo.imageUrl)}" alt="${escapeHtml(label)}" loading="lazy">
+        <span>${escapeHtml(label)}</span>
+      </button>`
+  }).join('')
+}
+
 function openReportDialog(schedule: Schedule) {
   activeReportScheduleId = schedule.id
+  stagedReportPhotos = []
+  clearPendingReportPhoto()
+  const captionInput = document.querySelector<HTMLInputElement>('#report-photo-caption')
+  if (captionInput) captionInput.value = ''
+  refreshDriveConnectHints()
+
   const allCurrentRecorded = schedule.journeys.length > 0 &&
     schedule.journeys.every((_, index) => Boolean(schedule.checkIns[String(index)]))
   activeReportCanStartNew = allCurrentRecorded
@@ -2827,7 +3136,11 @@ function openReportDialog(schedule: Schedule) {
     <div class="report-stat atrasado"><span>ATRASADAS</span><strong>${atrasadoCount}</strong></div>
   `
 
-  document.querySelector<HTMLDivElement>('#report-dialog-stages')!.innerHTML = entries.map(({ journey, checkIn }, index) => `
+  document.querySelector<HTMLDivElement>('#report-dialog-stages')!.innerHTML = entries.map(({ journey, checkIn }, index) => {
+    const extUrl = checkIn?.photo?.fileId
+      ? `https://drive.google.com/file/d/${encodeURIComponent(checkIn.photo.fileId)}/view`
+      : (checkIn?.photo?.imageUrl || '')
+    return `
     <div class="report-stage-item">
       <div class="report-stage-main">
         <span class="journey-step">${String(index + 1).padStart(2, '0')}</span>
@@ -2836,11 +3149,18 @@ function openReportDialog(schedule: Schedule) {
           ${checkIn?.justification ? `<p class="admin-journey-justification">Justificativa: ${escapeHtml(checkIn.justification)}</p>` : ''}
         </div>
       </div>
-      ${checkIn
-        ? `<span class="checkin-badge ${escapeHtml(checkIn.status)}">Saiu ${escapeHtml(checkIn.actualTime)} · ${escapeHtml(formatPunctualityLabel(checkIn.status, checkIn.diffMinutes))}</span>`
-        : '<span class="checkin-badge pending">Não registrado</span>'}
-    </div>
-  `).join('')
+      <div class="admin-journey-badges">
+        ${checkIn?.photo?.imageUrl
+          ? `<button type="button" class="stage-photo-chip" data-open-lightbox-url="${escapeHtml(checkIn.photo.imageUrl)}" data-open-lightbox-title="${escapeHtml(`${schedule.route} · ${journey.time} ${journey.note}`)}" data-open-lightbox-meta="${escapeHtml(`${currentProfile?.displayName || 'Motorista'} · Saída às ${checkIn.actualTime}`)}" data-open-lightbox-ext="${escapeHtml(extUrl)}">📷 Foto</button>`
+          : ''}
+        ${checkIn
+          ? `<span class="checkin-badge ${escapeHtml(checkIn.status)}">Saiu ${escapeHtml(checkIn.actualTime)} · ${escapeHtml(formatPunctualityLabel(checkIn.status, checkIn.diffMinutes))}</span>`
+          : '<span class="checkin-badge pending">Não registrado</span>'}
+      </div>
+    </div>`
+  }).join('')
+
+  renderReportExistingPhotos(schedule)
 
   const historyEl = document.querySelector<HTMLDivElement>('#report-dialog-history')!
   if (schedule.completedReports.length > 0) {
@@ -2889,6 +3209,10 @@ async function startNewReport(schedule: Schedule) {
   if (!allCurrentRecorded) return
   if (!window.confirm('Salvar este relatório no histórico e iniciar um novo relatório para esta escala?')) return
 
+  const collectedPhotos = collectTripPhotos(
+    { scheduleId: schedule.id, checkIns: schedule.checkIns, photos: [] },
+    stagedReportPhotos,
+  )
   const nextReports = [
     ...schedule.completedReports,
     {
@@ -2896,6 +3220,7 @@ async function startNewReport(schedule: Schedule) {
       completedAt: new Date().toISOString(),
       driverName: currentProfile.displayName,
       checkIns: schedule.checkIns,
+      ...(collectedPhotos.length > 0 ? { photos: collectedPhotos } : {}),
     },
   ]
   try {
@@ -2917,7 +3242,87 @@ document.querySelector<HTMLButtonElement>('#done-report-dialog')!.addEventListen
 reportDialog.addEventListener('close', () => {
   activeReportScheduleId = null
   activeReportCanStartNew = false
+  clearPendingReportPhoto()
+  stagedReportPhotos = []
 })
+reportDialog.addEventListener('click', (event) => {
+  const lightboxBtn = (event.target as HTMLElement).closest<HTMLButtonElement>('[data-open-lightbox-url]')
+  if (!lightboxBtn?.dataset.openLightboxUrl) return
+  workspaceUi.openPhotoLightbox({
+    imageUrl: lightboxBtn.dataset.openLightboxUrl,
+    title: lightboxBtn.dataset.openLightboxTitle || 'Comprovante da viagem',
+    meta: lightboxBtn.dataset.openLightboxMeta || '',
+    externalUrl: lightboxBtn.dataset.openLightboxExt || lightboxBtn.dataset.openLightboxUrl,
+  })
+})
+document.querySelector<HTMLButtonElement>('#report-connect-drive-btn')?.addEventListener('click', () => {
+  void workspaceUi.connectPersonalDrive()
+})
+document.querySelector<HTMLInputElement>('#report-photo-file')?.addEventListener('change', (event) => {
+  const input = event.currentTarget as HTMLInputElement
+  const file = input.files?.[0]
+  if (!file) {
+    clearPendingReportPhoto()
+    return
+  }
+  if (!['image/jpeg', 'image/png', 'image/webp', 'image/gif'].includes(file.type)) {
+    showToast('Selecione uma imagem JPG, PNG, WebP ou GIF.')
+    clearPendingReportPhoto()
+    return
+  }
+  if (file.size > 6 * 1024 * 1024) {
+    showToast('A imagem deve ter no máximo 6 MB.')
+    clearPendingReportPhoto()
+    return
+  }
+  if (pendingReportPhotoPreviewUrl) URL.revokeObjectURL(pendingReportPhotoPreviewUrl)
+  pendingReportPhotoFile = file
+  pendingReportPhotoPreviewUrl = URL.createObjectURL(file)
+  document.querySelector<HTMLImageElement>('#report-photo-preview-img')!.src = pendingReportPhotoPreviewUrl
+  document.querySelector<HTMLElement>('#report-photo-preview-name')!.textContent = file.name
+  document.querySelector<HTMLElement>('#report-photo-preview-size')!.textContent = formatBytes(file.size)
+  document.querySelector<HTMLDivElement>('#report-photo-preview-row')!.classList.remove('is-hidden')
+})
+document.querySelector<HTMLButtonElement>('#report-photo-clear')?.addEventListener('click', clearPendingReportPhoto)
+document.querySelector<HTMLButtonElement>('#report-add-photo-btn')?.addEventListener('click', () => {
+  if (!activeReportScheduleId || !pendingReportPhotoFile) return
+  const schedule = schedules.find((item) => item.id === activeReportScheduleId)
+  if (!schedule) return
+  const captionInput = document.querySelector<HTMLInputElement>('#report-photo-caption')
+  const caption = captionInput?.value.trim() || 'Foto do relatório final'
+  const preferredMode = (document.querySelector<HTMLSelectElement>('#report-photo-hosting')?.value || 'auto') as ProofHostingPreference
+  const addBtn = document.querySelector<HTMLButtonElement>('#report-add-photo-btn')!
+  addBtn.disabled = true
+  void workspaceUi.uploadTripProofPhoto({
+    file: pendingReportPhotoFile,
+    route: schedule.route,
+    prefix: schedule.prefix,
+    caption,
+    scheduleId: schedule.id,
+    preferredMode,
+  }).then((res) => {
+    if (!res) return
+    stagedReportPhotos.push({
+      proofId: res.proofId,
+      imageUrl: res.imageUrl,
+      fileId: res.fileId,
+      hostingMode: res.hostingMode,
+      hostOwnerName: res.hostOwnerName,
+      caption,
+      stageLabel: caption,
+      uploadedAt: new Date().toISOString(),
+    })
+    clearPendingReportPhoto()
+    if (captionInput) captionInput.value = ''
+    renderReportExistingPhotos(schedule)
+    showToast('Foto anexada ao relatório da viagem!')
+  }).catch((error: unknown) => {
+    showToast(error instanceof Error ? error.message : 'Erro ao enviar foto do relatório.')
+  }).finally(() => {
+    addBtn.disabled = false
+  })
+})
+
 document.querySelector<HTMLButtonElement>('#report-new-button')!.addEventListener('click', () => {
   if (!activeReportScheduleId) return
   if (readReportAnswers().safetyIssue === 'sim') {
@@ -2986,6 +3391,39 @@ document.querySelector<HTMLFormElement>('#report-form')!.addEventListener('submi
   void (async () => {
     const completedAtIso = new Date().toISOString()
     try {
+      if (pendingReportPhotoFile) {
+        const caption = document.querySelector<HTMLInputElement>('#report-photo-caption')?.value.trim() || 'Comprovante final da viagem'
+        const preferredMode = (document.querySelector<HTMLSelectElement>('#report-photo-hosting')?.value || 'auto') as ProofHostingPreference
+        const uploaded = await workspaceUi.uploadTripProofPhoto({
+          file: pendingReportPhotoFile,
+          route: schedule.route,
+          prefix: schedule.prefix,
+          caption,
+          scheduleId: schedule.id,
+          preferredMode,
+        })
+        if (!uploaded) {
+          finalizeButton.disabled = false
+          return
+        }
+        stagedReportPhotos.push({
+          proofId: uploaded.proofId,
+          imageUrl: uploaded.imageUrl,
+          fileId: uploaded.fileId,
+          hostingMode: uploaded.hostingMode,
+          hostOwnerName: uploaded.hostOwnerName,
+          caption,
+          stageLabel: caption,
+          uploadedAt: completedAtIso,
+        })
+        clearPendingReportPhoto()
+      }
+
+      const tripPhotos = collectTripPhotos(
+        { scheduleId: schedule.id, checkIns: finalCheckIns, photos: latestArchived?.photos ?? [] },
+        stagedReportPhotos,
+      )
+
       let finalized = false
       if (!completedTripsRulesPending) {
         try {
@@ -3002,6 +3440,7 @@ document.querySelector<HTMLFormElement>('#report-form')!.addEventListener('submi
             driverName: currentProfile.displayName,
             checkIns: finalCheckIns,
             report: answers,
+            ...(tripPhotos.length > 0 ? { photos: tripPhotos } : {}),
             completedAt: serverTimestamp(),
           })
           await updateDoc(doc(firestore, 'schedules', schedule.id), {
@@ -3026,6 +3465,7 @@ document.querySelector<HTMLFormElement>('#report-form')!.addEventListener('submi
           driverName: currentProfile.displayName,
           checkIns: finalCheckIns,
           report: answers,
+          ...(tripPhotos.length > 0 ? { photos: tripPhotos } : {}),
         }
         const nextReports = [...schedule.completedReports, fallbackReportEntry]
         try {
@@ -3066,6 +3506,7 @@ document.querySelector<HTMLFormElement>('#report-form')!.addEventListener('submi
                 driverName: currentProfile.displayName,
                 checkIns: finalCheckIns,
                 report: answers,
+                photos: tripPhotos,
                 completedAt: null,
                 completedAtIso,
                 storageSource: 'local',
@@ -3130,7 +3571,11 @@ function openCheckInDialog(schedule: Schedule, index: number) {
   const journey = schedule.journeys[index]
   if (!journey) return
   activeCheckInTarget = { scheduleId: schedule.id, index }
+  clearPendingCheckInPhoto()
+  refreshDriveConnectHints()
   const existing = schedule.checkIns[String(index)]
+  existingCheckInPhoto = existing?.photo ?? null
+
   document.querySelector<HTMLElement>('#checkin-dialog-title')!.textContent = journey.note
   document.querySelector<HTMLElement>('#checkin-dialog-subtitle')!.textContent = schedule.route
   document.querySelector<HTMLElement>('#checkin-scheduled-time')!.textContent = journey.time
@@ -3140,6 +3585,16 @@ function openCheckInDialog(schedule: Schedule, index: number) {
   actualInput.value = existing?.actualTime ?? currentLocalTimeInput()
   justificationInput.value = existing?.justification ?? ''
   removeButton.classList.toggle('is-hidden', !existing)
+
+  const previewRow = document.querySelector<HTMLDivElement>('#checkin-photo-preview-row')!
+  if (existingCheckInPhoto?.imageUrl) {
+    document.querySelector<HTMLImageElement>('#checkin-photo-preview-img')!.src = existingCheckInPhoto.imageUrl
+    document.querySelector<HTMLElement>('#checkin-photo-preview-name')!.textContent = existingCheckInPhoto.stageLabel || 'Foto já anexada na saída'
+    document.querySelector<HTMLElement>('#checkin-photo-preview-size')!.textContent =
+      existingCheckInPhoto.hostingMode === 'own-drive' ? 'Salva no seu Google Drive' : 'Salva no Drive compartilhado'
+    previewRow.classList.remove('is-hidden')
+  }
+
   updateCheckInPreview()
   checkInDialog.showModal()
 }
@@ -3149,6 +3604,40 @@ document.querySelector<HTMLButtonElement>('#close-checkin-dialog')!.addEventList
 document.querySelector<HTMLButtonElement>('#cancel-checkin-dialog')!.addEventListener('click', () => checkInDialog.close())
 checkInDialog.addEventListener('close', () => {
   activeCheckInTarget = null
+  existingCheckInPhoto = null
+  clearPendingCheckInPhoto()
+})
+document.querySelector<HTMLButtonElement>('#checkin-connect-drive-btn')?.addEventListener('click', () => {
+  void workspaceUi.connectPersonalDrive()
+})
+document.querySelector<HTMLInputElement>('#checkin-photo-file')?.addEventListener('change', (event) => {
+  const input = event.currentTarget as HTMLInputElement
+  const file = input.files?.[0]
+  if (!file) {
+    clearPendingCheckInPhoto()
+    return
+  }
+  if (!['image/jpeg', 'image/png', 'image/webp', 'image/gif'].includes(file.type)) {
+    showToast('Selecione uma imagem JPG, PNG, WebP ou GIF.')
+    clearPendingCheckInPhoto()
+    return
+  }
+  if (file.size > 6 * 1024 * 1024) {
+    showToast('A imagem deve ter no máximo 6 MB.')
+    clearPendingCheckInPhoto()
+    return
+  }
+  if (pendingCheckInPhotoPreviewUrl) URL.revokeObjectURL(pendingCheckInPhotoPreviewUrl)
+  pendingCheckInPhotoFile = file
+  pendingCheckInPhotoPreviewUrl = URL.createObjectURL(file)
+  document.querySelector<HTMLImageElement>('#checkin-photo-preview-img')!.src = pendingCheckInPhotoPreviewUrl
+  document.querySelector<HTMLElement>('#checkin-photo-preview-name')!.textContent = file.name
+  document.querySelector<HTMLElement>('#checkin-photo-preview-size')!.textContent = formatBytes(file.size)
+  document.querySelector<HTMLDivElement>('#checkin-photo-preview-row')!.classList.remove('is-hidden')
+})
+document.querySelector<HTMLButtonElement>('#checkin-photo-clear')?.addEventListener('click', () => {
+  existingCheckInPhoto = null
+  clearPendingCheckInPhoto()
 })
 
 document.querySelector<HTMLButtonElement>('#checkin-remove-button')!.addEventListener('click', () => {
@@ -3177,8 +3666,9 @@ document.querySelector<HTMLButtonElement>('#checkin-remove-button')!.addEventLis
 document.querySelector<HTMLFormElement>('#checkin-form')!.addEventListener('submit', (event) => {
   event.preventDefault()
   if (!activeCheckInTarget || !currentUser) return
-  const schedule = schedules.find((item) => item.id === activeCheckInTarget!.scheduleId)
-  const journey = schedule?.journeys[activeCheckInTarget.index]
+  const targetStage = activeCheckInTarget
+  const schedule = schedules.find((item) => item.id === targetStage.scheduleId)
+  const journey = schedule?.journeys[targetStage.index]
   if (!schedule || !journey || schedule.assignedUid !== currentUser.uid) return
 
   const actualTime = document.querySelector<HTMLInputElement>('#checkin-actual-time')!.value.trim()
@@ -3195,25 +3685,64 @@ document.querySelector<HTMLFormElement>('#checkin-form')!.addEventListener('subm
 
   const submitButton = document.querySelector<HTMLButtonElement>('#checkin-submit-button')!
   submitButton.disabled = true
-  const nextCheckIns: Record<string, JourneyCheckIn> = {
-    ...schedule.checkIns,
-    [String(activeCheckInTarget.index)]: {
-      actualTime,
-      status,
-      diffMinutes,
-      justification,
-      recordedAt: new Date().toISOString(),
-    },
-  }
-  void updateDoc(doc(firestore, 'schedules', schedule.id), { checkIns: nextCheckIns }).then(() => {
-    checkInDialog.close()
-    showToast(`Ponto registrado: ${formatPunctualityLabel(status, diffMinutes)}.`)
-  }).catch((error: unknown) => {
-    console.error('Não foi possível registrar o ponto.', error)
-    showToast(`Não foi possível registrar o ponto: ${firebaseErrorMessage(error)}`)
-  }).finally(() => {
-    submitButton.disabled = false
-  })
+  const preferredMode = (document.querySelector<HTMLSelectElement>('#checkin-photo-hosting')?.value || 'auto') as ProofHostingPreference
+  const selectedFile = pendingCheckInPhotoFile
+  const keptExistingPhoto = existingCheckInPhoto
+
+  void (async () => {
+    try {
+      let attachedPhoto: TripPhotoAttachment | null = keptExistingPhoto
+      if (selectedFile) {
+        const caption = `Saída ${journey.time} · ${journey.note}`
+        const uploaded = await workspaceUi.uploadTripProofPhoto({
+          file: selectedFile,
+          route: schedule.route,
+          prefix: schedule.prefix,
+          caption,
+          scheduleId: schedule.id,
+          preferredMode,
+        })
+        if (!uploaded) {
+          return
+        }
+        attachedPhoto = {
+          proofId: uploaded.proofId,
+          imageUrl: uploaded.imageUrl,
+          fileId: uploaded.fileId,
+          hostingMode: uploaded.hostingMode,
+          hostOwnerName: uploaded.hostOwnerName,
+          caption,
+          stageIndex: targetStage.index,
+          stageLabel: caption,
+          uploadedAt: new Date().toISOString(),
+        }
+      }
+
+      const nextCheckIns: Record<string, JourneyCheckIn> = {
+        ...schedule.checkIns,
+        [String(targetStage.index)]: {
+          actualTime,
+          status,
+          diffMinutes,
+          justification,
+          recordedAt: new Date().toISOString(),
+          ...(attachedPhoto ? { photo: attachedPhoto } : {}),
+        },
+      }
+      await updateDoc(doc(firestore, 'schedules', schedule.id), { checkIns: nextCheckIns })
+      checkInDialog.close()
+      showToast(
+        attachedPhoto && selectedFile
+          ? `Ponto e foto salvos: ${formatPunctualityLabel(status, diffMinutes)}.`
+          : `Ponto registrado: ${formatPunctualityLabel(status, diffMinutes)}.`,
+      )
+    } catch (error: unknown) {
+      console.error('Não foi possível registrar o ponto.', error)
+      showToast(`Não foi possível registrar o ponto: ${error instanceof Error ? error.message : firebaseErrorMessage(error)}`)
+    } finally {
+      submitButton.disabled = false
+    }
+  })()
 })
 
 document.querySelector<HTMLFormElement>('#schedule-form')!.addEventListener('submit', (event) => {
@@ -3417,6 +3946,11 @@ document.querySelector<HTMLButtonElement>('#google-signin')!.addEventListener('c
   void signInWithPopup(firebaseAuth, buildWorkspaceGoogleProvider('select')).then((result) => {
     captureGoogleCredentialToken(result, result.user.uid)
   }).catch((error: unknown) => {
+    const code = typeof error === 'object' && error && 'code' in error ? String((error as { code: unknown }).code) : ''
+    if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+      setAuthError('Janela do Google fechada antes de concluir o login.')
+      return
+    }
     console.error('Não foi possível entrar com Google.', error)
     setAuthError(firebaseErrorMessage(error))
   }).finally(() => {
@@ -3527,9 +4061,8 @@ document.querySelector<HTMLButtonElement>('#topbar-notification-btn')?.addEventL
 document.querySelector<HTMLButtonElement>('#chat-notification-toggle')?.addEventListener('click', () => {
   void handleNotificationToggleClick()
 })
-document.querySelector<HTMLButtonElement>('#open-workspace-from-chat')?.addEventListener('click', () => {
-  activeView = 'workspace'
-  render()
+document.querySelector<HTMLButtonElement>('#chat-connect-drive-btn')?.addEventListener('click', () => {
+  void workspaceUi.connectPersonalDrive()
 })
 
 const groupDialog = document.querySelector<HTMLDialogElement>('#group-dialog')!
@@ -3907,6 +4440,11 @@ document.querySelector<HTMLButtonElement>('#admin-conversations-tab')!.addEventL
   activeAdminPanel = 'conversations'
   render()
 })
+document.querySelector<HTMLButtonElement>('#admin-dev-drive-tab')!.addEventListener('click', () => {
+  if (!isDeveloper) return
+  activeAdminPanel = 'dev-drive'
+  render()
+})
 document.querySelector<HTMLButtonElement>('#admin-filter-in-use')!.addEventListener('click', () => {
   activeAdminScheduleTab = 'in-use'
   syncSessionUiStorage()
@@ -3919,6 +4457,11 @@ document.querySelector<HTMLButtonElement>('#admin-filter-free')!.addEventListene
 })
 document.querySelector<HTMLButtonElement>('#admin-filter-completed')!.addEventListener('click', () => {
   activeAdminScheduleTab = 'completed'
+  syncSessionUiStorage()
+  renderAdminSchedules()
+})
+document.querySelector<HTMLButtonElement>('#admin-filter-proofs')!.addEventListener('click', () => {
+  activeAdminScheduleTab = 'proofs'
   syncSessionUiStorage()
   renderAdminSchedules()
 })
@@ -3960,8 +4503,19 @@ function deleteCompletedTripRecord(tripId: string) {
 }
 
 document.querySelector<HTMLDivElement>('#completed-list')!.addEventListener('click', (event) => {
+  const target = event.target as HTMLElement
+  const lightboxBtn = target.closest<HTMLButtonElement>('[data-open-lightbox-url]')
+  if (lightboxBtn?.dataset.openLightboxUrl) {
+    workspaceUi.openPhotoLightbox({
+      imageUrl: lightboxBtn.dataset.openLightboxUrl,
+      title: lightboxBtn.dataset.openLightboxTitle || 'Comprovante da viagem',
+      meta: lightboxBtn.dataset.openLightboxMeta || '',
+      externalUrl: lightboxBtn.dataset.openLightboxExt || lightboxBtn.dataset.openLightboxUrl,
+    })
+    return
+  }
   if (!isAdmin) return
-  const deleteTripButton = (event.target as HTMLElement).closest<HTMLButtonElement>('[data-delete-completed-trip]')
+  const deleteTripButton = target.closest<HTMLButtonElement>('[data-delete-completed-trip]')
   if (deleteTripButton?.dataset.deleteCompletedTrip) {
     deleteCompletedTripRecord(deleteTripButton.dataset.deleteCompletedTrip)
   }
@@ -3970,6 +4524,26 @@ document.querySelector<HTMLDivElement>('#completed-list')!.addEventListener('cli
 document.querySelector<HTMLDivElement>('#admin-schedule-list')!.addEventListener('click', (event) => {
   if (!isAdmin) return
   const target = event.target as HTMLElement
+  const lightboxBtn = target.closest<HTMLButtonElement>('[data-open-lightbox-url]')
+  if (lightboxBtn?.dataset.openLightboxUrl) {
+    workspaceUi.openPhotoLightbox({
+      imageUrl: lightboxBtn.dataset.openLightboxUrl,
+      title: lightboxBtn.dataset.openLightboxTitle || 'Comprovante da viagem',
+      meta: lightboxBtn.dataset.openLightboxMeta || '',
+      externalUrl: lightboxBtn.dataset.openLightboxExt || lightboxBtn.dataset.openLightboxUrl,
+    })
+    return
+  }
+  const deleteProofBtn = target.closest<HTMLButtonElement>('[data-delete-proof]')
+  if (deleteProofBtn?.dataset.deleteProof) {
+    const proof = workspaceUi.getAllProofs().find((item) => item.id === deleteProofBtn.dataset.deleteProof)
+    if (proof) {
+      void workspaceUi.deleteProofRecord(proof).catch((error: unknown) => {
+        showToast(error instanceof Error ? error.message : firebaseErrorMessage(error))
+      })
+    }
+    return
+  }
   const deleteTripButton = target.closest<HTMLButtonElement>('[data-delete-completed-trip]')
   if (deleteTripButton?.dataset.deleteCompletedTrip) {
     deleteCompletedTripRecord(deleteTripButton.dataset.deleteCompletedTrip)
@@ -4136,6 +4710,11 @@ onAuthStateChanged(firebaseAuth, (user) => {
   seenGroupActivity.clear()
   clearReplyPreview()
   clearPendingPhoto()
+  clearPendingCheckInPhoto()
+  clearPendingReportPhoto()
+  existingCheckInPhoto = null
+  stagedReportPhotos = []
+  document.querySelector<HTMLButtonElement>('#admin-dev-drive-tab')?.classList.add('is-hidden')
   closeMentionPopover()
   updateNotificationButtonsUi()
   announcements.stop()

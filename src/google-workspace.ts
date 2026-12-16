@@ -9,17 +9,9 @@ import {
 } from './firebase'
 
 export const WORKSPACE_SCOPES = [
-  'https://www.googleapis.com/auth/drive',
   'https://www.googleapis.com/auth/drive.file',
-  'https://www.googleapis.com/auth/drive.readonly',
-  'https://www.googleapis.com/auth/documents',
-  'https://www.googleapis.com/auth/documents.readonly',
-  'https://www.googleapis.com/auth/spreadsheets',
-  'https://www.googleapis.com/auth/spreadsheets.readonly',
 ] as const
 
-export const MIME_GOOGLE_DOC = 'application/vnd.google-apps.document'
-export const MIME_GOOGLE_SHEET = 'application/vnd.google-apps.spreadsheet'
 export const MIME_GOOGLE_FOLDER = 'application/vnd.google-apps.folder'
 
 const DEFAULT_PROOF_FOLDER_NAME = 'Expresso Horizonte - Comprovantes'
@@ -54,25 +46,6 @@ export type DriveStorageInfo = {
   remainingBytes: number | null
   hasUnlimitedQuota: boolean
   isQuotaLow: boolean
-}
-
-export type WorkspaceFileItem = {
-  id: string
-  name: string
-  modifiedTime: string
-  webViewLink: string
-}
-
-export type SpreadsheetTabInfo = {
-  sheetId: number
-  title: string
-}
-
-export type SpreadsheetMetadata = {
-  spreadsheetId: string
-  title: string
-  sheets: SpreadsheetTabInfo[]
-  webViewLink: string
 }
 
 export type WorkspaceConfirmOptions = {
@@ -125,6 +98,22 @@ export function captureGoogleCredentialToken(result: unknown, uid?: string | nul
   }
 }
 
+function captureTokenFromAuthError(error: unknown, uid?: string | null): string | null {
+  try {
+    const credential = GoogleAuthProvider.credentialFromError(error as never)
+    const token = credential?.accessToken ?? null
+    if (token) {
+      cachedAccessToken = token
+      cachedTokenUid = uid ?? firebaseAuth.currentUser?.uid ?? null
+      cachedTokenExpiresAt = Date.now() + 50 * 60 * 1000
+      notifyTokenListeners()
+    }
+    return token
+  } catch {
+    return null
+  }
+}
+
 export function hasGoogleWorkspaceToken(uid?: string | null): boolean {
   if (!cachedAccessToken) return false
   if (Date.now() >= cachedTokenExpiresAt) {
@@ -141,7 +130,7 @@ export function hasGoogleWorkspaceToken(uid?: string | null): boolean {
 
 export function getWorkspaceAccessToken(): string {
   if (!hasGoogleWorkspaceToken()) {
-    throw new WorkspaceAuthError('Conecte sua conta Google Workspace para acessar o Drive, Docs e Planilhas.')
+    throw new WorkspaceAuthError('Conecte sua conta Google para enviar fotos pelo seu Google Drive.')
   }
   return cachedAccessToken!
 }
@@ -182,12 +171,13 @@ function authErrorCode(error: unknown): string {
 export async function connectGoogleWorkspace(): Promise<{ user: User; token: string | null }> {
   if (!isFirebaseConfigured) {
     throw new WorkspaceAuthError(
-      'A integração com Google Drive, Docs e Sheets exige o Firebase Auth configurado com provedor Google neste projeto.',
+      'A integração com o Google Drive exige o Firebase Auth configurado com provedor Google neste projeto.',
     )
   }
 
   const currentUser = firebaseAuth.currentUser
-  let result: Awaited<ReturnType<typeof signInWithPopup>>
+  let result: Awaited<ReturnType<typeof signInWithPopup>> | null = null
+  let errorToken: string | null = null
 
   try {
     if (currentUser && !currentUser.isAnonymous) {
@@ -202,8 +192,20 @@ export async function connectGoogleWorkspace(): Promise<{ user: User; token: str
           const code = authErrorCode(err)
           if (code === 'auth/provider-already-linked') {
             result = await reauthenticateWithPopup(currentUser, buildWorkspaceGoogleProvider('reauth', currentUser.email))
-          } else if (code === 'auth/credential-already-in-use') {
-            result = await signInWithPopup(firebaseAuth, buildWorkspaceGoogleProvider('select'))
+          } else if (code === 'auth/credential-already-in-use' || code === 'auth/account-exists-with-different-credential') {
+            errorToken = captureTokenFromAuthError(err, currentUser.uid)
+            if (!errorToken) {
+              throw new WorkspaceAuthError(
+                'Essa conta Google já está vinculada a outro usuário no app. Você pode usar o Drive compartilhado automaticamente ou entrar com o botão Google na tela inicial.',
+              )
+            }
+          } else if (code === 'auth/email-already-in-use') {
+            errorToken = captureTokenFromAuthError(err, currentUser.uid)
+            if (!errorToken) {
+              throw new WorkspaceAuthError(
+                'Já existe um cadastro com esse e-mail Google. Entre pelo botão Google na tela inicial ou use o Drive compartilhado.',
+              )
+            }
           } else {
             throw err
           }
@@ -213,6 +215,7 @@ export async function connectGoogleWorkspace(): Promise<{ user: User; token: str
       result = await signInWithPopup(firebaseAuth, buildWorkspaceGoogleProvider('select'))
     }
   } catch (err) {
+    if (err instanceof WorkspaceAuthError) throw err
     const code = authErrorCode(err)
     if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
       throw new WorkspaceAuthError('Janela do Google fechada antes de concluir. Tente novamente quando quiser.')
@@ -220,18 +223,28 @@ export async function connectGoogleWorkspace(): Promise<{ user: User; token: str
     if (code === 'auth/user-mismatch') {
       const expected = currentUser?.email ? ` (${currentUser.email})` : ''
       throw new WorkspaceAuthError(
-        `Você selecionou outra conta Google diferente da sua sessão atual${expected}. Selecione a mesma conta ou saia e entre com a conta desejada.`,
+        `Você selecionou uma conta Google diferente da sessão atual${expected}. Escolha a mesma conta ou use o Drive compartilhado.`,
       )
     }
     if (code === 'auth/popup-blocked') {
-      throw new WorkspaceAuthError('O navegador bloqueou o popup do Google. Libere popups para este site e tente novamente.')
+      throw new WorkspaceAuthError('O navegador bloqueou a janela do Google. Libere popups para este site e tente novamente.')
+    }
+    if (code === 'auth/operation-not-allowed') {
+      throw new WorkspaceAuthError('O login com Google não está habilitado neste projeto Firebase.')
+    }
+    if (code === 'auth/unauthorized-domain') {
+      throw new WorkspaceAuthError('Este domínio ainda não está autorizado no Firebase Authentication.')
     }
     throw err
   }
 
-  const token = captureGoogleCredentialToken(result, result.user.uid)
-  if (!token) {
-    throw new WorkspaceAuthError('Não foi possível obter a permissão do Google Workspace. Tente conectar novamente.')
+  if (errorToken && currentUser) {
+    return { user: currentUser, token: errorToken }
+  }
+
+  const token = result ? captureGoogleCredentialToken(result, result.user.uid) : null
+  if (!token || !result) {
+    throw new WorkspaceAuthError('Não foi possível obter a autorização do Google Drive. Tente novamente.')
   }
   return { user: result.user, token }
 }
@@ -299,7 +312,7 @@ async function googleApiFetch(url: string, init: RequestInit = {}): Promise<Resp
 
   if (response.status === 401) {
     clearGoogleWorkspaceToken()
-    throw new WorkspaceAuthError('Sua autorização do Google Workspace expirou. Clique em "Conectar Google Workspace" para renovar.')
+    throw new WorkspaceAuthError('Sua autorização do Google Drive expirou. Clique para conectar sua conta Google novamente.')
   }
   return response
 }
@@ -433,13 +446,22 @@ export async function uploadProofToPersonalDrive(
   file: File,
   meta: { route?: string; prefix?: string },
 ): Promise<{ fileId: string; imageUrl: string; webViewLink: string; ownerName: string }> {
-  const storage = await getDriveStorageInfo()
-  if (
-    !storage.hasUnlimitedQuota &&
-    storage.remainingBytes !== null &&
-    storage.remainingBytes < file.size + 512 * 1024
-  ) {
-    throw new DriveQuotaInsufficientError('Espaço insuficiente no seu Google Drive pessoal.')
+  let ownerName = firebaseAuth.currentUser?.displayName || 'Minha conta Google'
+  try {
+    const storage = await getDriveStorageInfo()
+    ownerName = storage.userDisplayName || ownerName
+    if (
+      !storage.hasUnlimitedQuota &&
+      storage.remainingBytes !== null &&
+      storage.remainingBytes < file.size + 512 * 1024
+    ) {
+      throw new DriveQuotaInsufficientError('Espaço insuficiente no seu Google Drive pessoal.')
+    }
+  } catch (err) {
+    if (err instanceof DriveQuotaInsufficientError || err instanceof WorkspaceAuthError) {
+      throw err
+    }
+    // Continue upload attempt even if storageQuota precheck wasn't available under drive.file
   }
 
   const folder = await findOrCreateFolder(DEFAULT_PROOF_FOLDER_NAME)
@@ -502,7 +524,7 @@ export async function uploadProofToPersonalDrive(
     fileId: uploaded.id,
     imageUrl: `https://drive.google.com/uc?export=view&id=${encodeURIComponent(uploaded.id)}`,
     webViewLink: uploaded.webViewLink || `https://drive.google.com/file/d/${uploaded.id}/view`,
-    ownerName: storage.userDisplayName,
+    ownerName,
   }
 }
 
@@ -514,303 +536,6 @@ export async function deletePersonalDriveFile(fileId: string): Promise<void> {
   if (!res.ok && res.status !== 404) {
     const err = await parseGoogleErrorMessage(res)
     throw new Error(`Não foi possível excluir o arquivo no Google Drive: ${err.message}`)
-  }
-}
-
-export async function listWorkspaceFiles(mimeType: string): Promise<WorkspaceFileItem[]> {
-  const q = `mimeType='${mimeType}' and trashed=false`
-  const res = await googleApiFetch(
-    `https://www.googleapis.com/drive/v3/files?q=${encodeURIComponent(q)}&orderBy=modifiedTime desc&pageSize=25&fields=files(id,name,modifiedTime,webViewLink)`,
-  )
-  if (!res.ok) {
-    const err = await parseGoogleErrorMessage(res)
-    throw new Error(`Erro ao listar arquivos do Google Drive: ${err.message}`)
-  }
-  const data = (await res.json()) as {
-    files?: Array<{ id: string; name?: string; modifiedTime?: string; webViewLink?: string }>
-  }
-  return (data.files ?? []).map((item) => ({
-    id: item.id,
-    name: item.name || 'Sem título',
-    modifiedTime: item.modifiedTime || '',
-    webViewLink: item.webViewLink || '',
-  }))
-}
-
-type DocStructuralElement = {
-  endIndex?: number
-  paragraph?: {
-    elements?: Array<{
-      textRun?: { content?: string }
-    }>
-  }
-  table?: {
-    tableRows?: Array<{
-      tableCells?: Array<{
-        content?: DocStructuralElement[]
-      }>
-    }>
-  }
-}
-
-function extractTextFromDocElements(elements: DocStructuralElement[] | undefined): string {
-  if (!Array.isArray(elements)) return ''
-  const parts: string[] = []
-  for (const el of elements) {
-    if (el.paragraph?.elements) {
-      let line = ''
-      for (const run of el.paragraph.elements) {
-        if (typeof run.textRun?.content === 'string') {
-          line += run.textRun.content
-        }
-      }
-      if (line) parts.push(line)
-    } else if (el.table?.tableRows) {
-      for (const row of el.table.tableRows) {
-        const cellTexts = (row.tableCells ?? []).map((cell) => extractTextFromDocElements(cell.content).trim())
-        if (cellTexts.some(Boolean)) {
-          parts.push(`${cellTexts.join(' | ')}\n`)
-        }
-      }
-    }
-  }
-  return parts.join('')
-}
-
-export async function getDocContent(docId: string): Promise<{
-  documentId: string
-  title: string
-  text: string
-  endIndex: number
-  webViewLink: string
-}> {
-  const res = await googleApiFetch(`https://docs.googleapis.com/v1/documents/${encodeURIComponent(docId)}`)
-  if (!res.ok) {
-    const err = await parseGoogleErrorMessage(res)
-    throw new Error(`Não foi possível abrir o Google Doc: ${err.message}`)
-  }
-  const doc = (await res.json()) as {
-    documentId: string
-    title?: string
-    body?: { content?: DocStructuralElement[] }
-  }
-  const content = doc.body?.content ?? []
-  const lastEl = content[content.length - 1]
-  const endIndex = Math.max(1, (lastEl?.endIndex ?? 2) - 1)
-  return {
-    documentId: doc.documentId,
-    title: doc.title || 'Documento sem título',
-    text: extractTextFromDocElements(content).trim(),
-    endIndex,
-    webViewLink: `https://docs.google.com/document/d/${encodeURIComponent(doc.documentId)}/edit`,
-  }
-}
-
-export async function createOperationalDoc(title: string, bodyText: string): Promise<{
-  documentId: string
-  title: string
-  webViewLink: string
-}> {
-  const createRes = await googleApiFetch('https://docs.googleapis.com/v1/documents', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ title }),
-  })
-  if (!createRes.ok) {
-    const err = await parseGoogleErrorMessage(createRes)
-    throw new Error(`Não foi possível criar o Google Doc: ${err.message}`)
-  }
-  const created = (await createRes.json()) as { documentId: string; title?: string }
-
-  if (bodyText.trim()) {
-    const updateRes = await googleApiFetch(
-      `https://docs.googleapis.com/v1/documents/${encodeURIComponent(created.documentId)}:batchUpdate`,
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          requests: [
-            {
-              insertText: {
-                location: { index: 1 },
-                text: bodyText,
-              },
-            },
-          ],
-        }),
-      },
-    )
-    if (!updateRes.ok) {
-      const err = await parseGoogleErrorMessage(updateRes)
-      throw new Error(`Documento criado, mas houve erro ao preencher o texto: ${err.message}`)
-    }
-  }
-
-  return {
-    documentId: created.documentId,
-    title: created.title || title,
-    webViewLink: `https://docs.google.com/document/d/${encodeURIComponent(created.documentId)}/edit`,
-  }
-}
-
-export async function appendToOperationalDoc(docId: string, textToAppend: string): Promise<void> {
-  const current = await getDocContent(docId)
-  const prefix = current.text.length > 0 ? '\n\n' : ''
-  const res = await googleApiFetch(
-    `https://docs.googleapis.com/v1/documents/${encodeURIComponent(docId)}:batchUpdate`,
-    {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        requests: [
-          {
-            insertText: {
-              location: { index: current.endIndex },
-              text: `${prefix}${textToAppend}`,
-            },
-          },
-        ],
-      }),
-    },
-  )
-  if (!res.ok) {
-    const err = await parseGoogleErrorMessage(res)
-    throw new Error(`Não foi possível atualizar o Google Doc: ${err.message}`)
-  }
-}
-
-export async function getSpreadsheetMetadata(spreadsheetId: string): Promise<SpreadsheetMetadata> {
-  const res = await googleApiFetch(
-    `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(spreadsheetId)}?fields=spreadsheetId,spreadsheetUrl,properties.title,sheets.properties(sheetId,title)`,
-  )
-  if (!res.ok) {
-    const err = await parseGoogleErrorMessage(res)
-    throw new Error(`Não foi possível carregar os metadados da planilha: ${err.message}`)
-  }
-  const data = (await res.json()) as {
-    spreadsheetId: string
-    spreadsheetUrl?: string
-    properties?: { title?: string }
-    sheets?: Array<{ properties?: { sheetId?: number; title?: string } }>
-  }
-  const sheets: SpreadsheetTabInfo[] = (data.sheets ?? [])
-    .filter((s) => typeof s.properties?.title === 'string' && Boolean(s.properties.title))
-    .map((s, idx) => ({
-      sheetId: typeof s.properties?.sheetId === 'number' ? s.properties.sheetId : idx,
-      title: s.properties!.title!,
-    }))
-
-  return {
-    spreadsheetId: data.spreadsheetId,
-    title: data.properties?.title || 'Planilha sem título',
-    sheets,
-    webViewLink: data.spreadsheetUrl || `https://docs.google.com/spreadsheets/d/${encodeURIComponent(data.spreadsheetId)}/edit`,
-  }
-}
-
-export async function getSheetValues(
-  spreadsheetId: string,
-  sheetTitle: string,
-  range = 'A1:Z150',
-): Promise<string[][]> {
-  const escapedTab = sheetTitle.replace(/'/g, "''")
-  const fullRange = `'${escapedTab}'!${range}`
-  const res = await googleApiFetch(
-    `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(spreadsheetId)}/values/${encodeURIComponent(fullRange)}`,
-  )
-  if (!res.ok) {
-    const err = await parseGoogleErrorMessage(res)
-    throw new Error(`Não foi possível ler os dados da aba "${sheetTitle}": ${err.message}`)
-  }
-  const data = (await res.json()) as { values?: unknown[][] }
-  return (data.values ?? []).map((row) => row.map((cell) => (cell == null ? '' : String(cell))))
-}
-
-export async function createControlSpreadsheet(
-  title: string,
-  tabs: Array<{ title: string; rows: string[][] }>,
-): Promise<SpreadsheetMetadata> {
-  const safeTabs = tabs.length > 0 ? tabs : [{ title: 'Resumo', rows: [['Registro']] }]
-  const createRes = await googleApiFetch('https://sheets.googleapis.com/v4/spreadsheets', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      properties: { title },
-      sheets: safeTabs.map((tab) => ({
-        properties: { title: tab.title },
-      })),
-    }),
-  })
-  if (!createRes.ok) {
-    const err = await parseGoogleErrorMessage(createRes)
-    throw new Error(`Não foi possível criar a planilha no Google Sheets: ${err.message}`)
-  }
-  const created = (await createRes.json()) as {
-    spreadsheetId: string
-    spreadsheetUrl?: string
-    properties?: { title?: string }
-    sheets?: Array<{ properties?: { sheetId?: number; title?: string } }>
-  }
-
-  const valueData = safeTabs
-    .filter((tab) => tab.rows.length > 0)
-    .map((tab) => ({
-      range: `'${tab.title.replace(/'/g, "''")}'!A1`,
-      values: tab.rows,
-    }))
-
-  if (valueData.length > 0) {
-    const batchRes = await googleApiFetch(
-      `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(created.spreadsheetId)}/values:batchUpdate`,
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          valueInputOption: 'USER_ENTERED',
-          data: valueData,
-        }),
-      },
-    )
-    if (!batchRes.ok) {
-      const err = await parseGoogleErrorMessage(batchRes)
-      throw new Error(`Planilha criada, mas houve erro ao preencher as linhas: ${err.message}`)
-    }
-  }
-
-  return {
-    spreadsheetId: created.spreadsheetId,
-    title: created.properties?.title || title,
-    sheets: (created.sheets ?? []).map((s, idx) => ({
-      sheetId: typeof s.properties?.sheetId === 'number' ? s.properties.sheetId : idx,
-      title: s.properties?.title || safeTabs[idx]?.title || `Aba ${idx + 1}`,
-    })),
-    webViewLink:
-      created.spreadsheetUrl ||
-      `https://docs.google.com/spreadsheets/d/${encodeURIComponent(created.spreadsheetId)}/edit`,
-  }
-}
-
-export async function appendRowsToSheet(
-  spreadsheetId: string,
-  sheetTitle: string,
-  rows: string[][],
-): Promise<void> {
-  if (rows.length === 0) return
-  const escapedTab = sheetTitle.replace(/'/g, "''")
-  const range = `'${escapedTab}'!A1`
-  const res = await googleApiFetch(
-    `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(spreadsheetId)}/values/${encodeURIComponent(range)}:append?valueInputOption=USER_ENTERED&insertDataOption=INSERT_ROWS`,
-    {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        values: rows,
-      }),
-    },
-  )
-  if (!res.ok) {
-    const err = await parseGoogleErrorMessage(res)
-    throw new Error(`Não foi possível adicionar linhas na aba "${sheetTitle}": ${err.message}`)
   }
 }
 

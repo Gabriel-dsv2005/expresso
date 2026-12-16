@@ -79,10 +79,6 @@ export function createAppTemplate(prefixEntryCount: string, prefixCompanyCount: 
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11.5a7.5 7.5 0 0 1-7.5 7.5H5l1.2-3.1A7.5 7.5 0 1 1 20 11.5Z"/><path d="M8.5 11.5h.01m4 0h.01m4 0h.01"/></svg>
         Conversas e Grupos
       </button>
-      <button class="nav-link" data-view="workspace" type="button">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 4 17h16L12 3Z"/><path d="M8.5 13h7"/></svg>
-        Drive, Docs &amp; Sheets
-      </button>
       <button class="nav-link" data-view="visual-pro" type="button">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 17.5h17L19 7.5l-4.5 4-2.5-5-2.5 5-4.5-4-1.5 10Z"/><path d="M4.5 20h15"/></svg>
         Visual Pro <span class="nav-count visual-pro-badge" id="visual-pro-nav-badge">PRO</span>
@@ -261,7 +257,6 @@ export function createAppTemplate(prefixEntryCount: string, prefixCompanyCount: 
         </div>
         <div class="chat-header-actions">
           <button type="button" class="secondary-button" id="chat-notification-toggle">Ativar notificações</button>
-          <button type="button" class="secondary-button" id="open-workspace-from-chat">Abrir Drive &amp; Docs</button>
           <button type="button" class="primary-button" id="open-create-group">+ Novo grupo</button>
         </div>
       </section>
@@ -304,9 +299,12 @@ export function createAppTemplate(prefixEntryCount: string, prefixCompanyCount: 
               <div class="chat-photo-drawer-head">
                 <div>
                   <strong>Enviar foto de comprovante da viagem</strong>
-                  <small id="chat-photo-storage-hint">Usa seu Google Drive ou, sem espaço/conexão, o Drive compartilhado da administração.</small>
+                  <small id="chat-photo-storage-hint">Usa seu Google Drive ou, sem espaço/conexão, o Drive compartilhado.</small>
                 </div>
-                <button type="button" class="icon-button" id="chat-photo-close" aria-label="Fechar anexo de foto">×</button>
+                <div class="chat-photo-head-actions">
+                  <button type="button" class="secondary-button" id="chat-connect-drive-btn">Conectar meu Drive</button>
+                  <button type="button" class="icon-button" id="chat-photo-close" aria-label="Fechar anexo de foto">×</button>
+                </div>
               </div>
               <div class="chat-photo-grid">
                 <label class="form-field">
@@ -377,12 +375,14 @@ export function createAppTemplate(prefixEntryCount: string, prefixCompanyCount: 
       <div class="admin-tabs" role="tablist" aria-label="Seções administrativas">
         <button type="button" class="admin-tab active" id="admin-schedules-tab" role="tab" aria-selected="true">Gerenciar escalas</button>
         <button type="button" class="admin-tab" id="admin-conversations-tab" role="tab" aria-selected="false">Conversas</button>
+        <button type="button" class="admin-tab is-hidden" id="admin-dev-drive-tab" role="tab" aria-selected="false">Drive (Dev)</button>
       </div>
       <section id="admin-schedules-panel" class="admin-schedules-panel" role="tabpanel" aria-labelledby="admin-schedules-tab">
         <div class="admin-schedule-subtabs" role="tablist" aria-label="Separar escalas por status">
           <button type="button" class="admin-subtab active" id="admin-filter-in-use" role="tab" aria-selected="true">Em uso <span id="admin-in-use-count">0</span></button>
           <button type="button" class="admin-subtab" id="admin-filter-free" role="tab" aria-selected="false">Escalas livres <span id="admin-free-count">0</span></button>
           <button type="button" class="admin-subtab" id="admin-filter-completed" role="tab" aria-selected="false">Escalas concluídas <span id="admin-completed-count">0</span></button>
+          <button type="button" class="admin-subtab" id="admin-filter-proofs" role="tab" aria-selected="false">Comprovantes <span id="admin-proofs-count">0</span></button>
         </div>
         <div class="admin-schedules-heading"><div><span class="section-kicker" id="admin-schedules-kicker">ESCALAS EM ANDAMENTO</span><h2 id="admin-schedules-title">Escalas em uso pela equipe</h2></div><span id="admin-schedule-count" class="transit-result-count"></span></div>
         <div id="admin-schedule-list" class="admin-schedule-list"></div>
@@ -402,10 +402,9 @@ export function createAppTemplate(prefixEntryCount: string, prefixCompanyCount: 
           </form>
         </div>
       </section>
-    </div>
-
-    <div class="page-content is-hidden" id="workspace-page">
-      <div id="workspace-root"></div>
+      <section class="is-hidden" id="admin-dev-drive-panel" role="tabpanel" aria-labelledby="admin-dev-drive-tab">
+        <div id="dev-drive-root"></div>
+      </section>
     </div>
 
     <div class="page-content is-hidden" id="visual-pro-page">
@@ -444,7 +443,7 @@ export function createAppTemplate(prefixEntryCount: string, prefixCompanyCount: 
                 <label class="form-field field-wide"><span class="form-field-label">Carro / prefixo</span>
                   <div class="prefix-picker">
                     <input id="prefix-input" name="prefix" role="combobox" aria-autocomplete="list" aria-controls="prefix-results" aria-expanded="false" aria-label="Pesquisar ou selecionar carro / prefixo" placeholder="Pesquise por empresa ou prefixo" maxlength="20" autocomplete="off">
-                    <button type="button" class="prefix-toggle" id="prefix-toggle" aria-label="Mostrar prefixos" aria-expanded="false">⌄</button>
+                    <button type="button" class="prefix-toggle" id="prefix-toggle" aria-label="Mostrar prefixos" aria-expanded="false"><svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><path d="M5.5 7.75L10 12.25l4.5-4.5" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
                     <div id="prefix-options" class="prefix-options" hidden></div>
                   </div>
                   <small class="form-hint">${prefixEntryCount} itens em ${prefixCompanyCount} categorias. Busque empresa ou número; selecionar preenche a empresa. Também pode digitar outro prefixo.</small>
@@ -582,6 +581,37 @@ export function createAppTemplate(prefixEntryCount: string, prefixCompanyCount: 
         <span class="form-field-label" id="checkin-justification-label">Justificativa do atraso <span class="required-mark" aria-hidden="true">*</span></span>
         <textarea id="checkin-justification" name="justification" rows="3" maxlength="300" placeholder="Informe o motivo do atraso (ex.: trânsito, aguardando passageiro, atraso na linha)..."></textarea>
       </label>
+      <section class="dialog-photo-box" id="checkin-photo-box">
+        <div class="dialog-photo-box-head">
+          <div>
+            <span class="section-kicker">COMPROVANTE DA SAÍDA · OPCIONAL</span>
+            <p id="checkin-photo-hint" class="dialog-photo-hint">Anexe uma foto do painel/ônibus para comprovar a saída (salva no Google Drive).</p>
+          </div>
+          <button type="button" class="secondary-button" id="checkin-connect-drive-btn">Conectar meu Drive</button>
+        </div>
+        <div class="dialog-photo-inputs">
+          <label class="form-field">
+            <span class="form-field-label">Foto (JPG, PNG, WebP ou GIF até 6 MB)</span>
+            <input id="checkin-photo-file" type="file" accept="image/jpeg,image/png,image/webp,image/gif">
+          </label>
+          <label class="form-field">
+            <span class="form-field-label">Onde salvar</span>
+            <select id="checkin-photo-hosting">
+              <option value="auto">Automático (meu Drive ou Drive reserva)</option>
+              <option value="own-drive">Meu Google Drive</option>
+              <option value="shared-drive">Drive compartilhado reserva</option>
+            </select>
+          </label>
+        </div>
+        <div class="chat-photo-preview-row is-hidden" id="checkin-photo-preview-row">
+          <img id="checkin-photo-preview-img" alt="Prévia da foto da saída">
+          <div class="chat-photo-preview-meta">
+            <strong id="checkin-photo-preview-name"></strong>
+            <small id="checkin-photo-preview-size"></small>
+          </div>
+          <button type="button" class="text-button" id="checkin-photo-clear">Remover foto</button>
+        </div>
+      </section>
       <div class="dialog-actions checkin-dialog-actions">
         <button type="button" class="admin-delete-button is-hidden" id="checkin-remove-button">Limpar registro</button>
         <div class="checkin-dialog-right-actions">
@@ -665,6 +695,44 @@ export function createAppTemplate(prefixEntryCount: string, prefixCompanyCount: 
         </div>
       </section>
 
+      <section class="dialog-photo-box report-photos-section" id="report-photos-section">
+        <div class="dialog-photo-box-head">
+          <div>
+            <span class="section-kicker">COMPROVANTES EM FOTO DA VIAGEM · GOOGLE DRIVE</span>
+            <p id="report-photo-hint" class="dialog-photo-hint">Fotos anexadas nas saídas e fotos extras enviadas aqui aparecem automaticamente em Escalas concluídas e no Painel administrativo.</p>
+          </div>
+          <button type="button" class="secondary-button" id="report-connect-drive-btn">Conectar meu Drive</button>
+        </div>
+        <div id="report-existing-photos" class="report-existing-photos"></div>
+        <div class="dialog-photo-inputs report-photo-inputs">
+          <label class="form-field">
+            <span class="form-field-label">Adicionar foto de comprovante</span>
+            <input id="report-photo-file" type="file" accept="image/jpeg,image/png,image/webp,image/gif">
+          </label>
+          <label class="form-field">
+            <span class="form-field-label">Legenda / etapa (opcional)</span>
+            <input id="report-photo-caption" type="text" maxlength="160" placeholder="Ex.: Recolhe na garagem / Painel final">
+          </label>
+          <label class="form-field">
+            <span class="form-field-label">Onde salvar</span>
+            <select id="report-photo-hosting">
+              <option value="auto">Automático (meu Drive ou Drive reserva)</option>
+              <option value="own-drive">Meu Google Drive</option>
+              <option value="shared-drive">Drive compartilhado reserva</option>
+            </select>
+          </label>
+        </div>
+        <div class="chat-photo-preview-row is-hidden" id="report-photo-preview-row">
+          <img id="report-photo-preview-img" alt="Prévia do comprovante da viagem">
+          <div class="chat-photo-preview-meta">
+            <strong id="report-photo-preview-name"></strong>
+            <small id="report-photo-preview-size"></small>
+          </div>
+          <button type="button" class="secondary-button" id="report-add-photo-btn">Enviar e anexar agora</button>
+          <button type="button" class="text-button" id="report-photo-clear">Remover</button>
+        </div>
+      </section>
+
       <div id="report-dialog-history" class="report-history-section is-hidden"></div>
       <div class="dialog-actions report-dialog-actions">
         <button type="button" class="secondary-button" id="copy-report-button">Copiar relatório</button>
@@ -725,7 +793,7 @@ export function createAppTemplate(prefixEntryCount: string, prefixCompanyCount: 
     <div class="workspace-confirm-body">
       <div class="dialog-heading">
         <div>
-          <span class="section-kicker">CONFIRMAÇÃO GOOGLE WORKSPACE</span>
+          <span class="section-kicker">CONFIRMAÇÃO GOOGLE DRIVE</span>
           <h2 id="workspace-confirm-title">Confirmar ação</h2>
         </div>
       </div>
