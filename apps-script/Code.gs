@@ -60,7 +60,12 @@ function uploadImage_(request) {
     throw publicError_('A integração de imagens ainda não foi configurada.');
   }
 
-  verifyDeveloper_(request.idToken, apiKey, developerUid);
+  const purpose = request.purpose === 'trip-proof' ? 'trip-proof' : 'announcement';
+  if (purpose === 'trip-proof') {
+    verifyAuthenticatedUser_(request.idToken, apiKey);
+  } else {
+    verifyDeveloper_(request.idToken, apiKey, developerUid);
+  }
 
   if (!ALLOWED_IMAGE_TYPES.includes(request.mimeType)) {
     throw publicError_('Envie uma imagem JPG, PNG, WebP ou GIF.');
@@ -76,8 +81,19 @@ function uploadImage_(request) {
   }
 
   const originalName = typeof request.fileName === 'string' ? request.fileName : 'imagem';
-  const safeName = originalName.replace(/[^\w.-]/g, '_').slice(0, 100) || 'imagem';
-  const file = DriveApp.getFolderById(folderId).createFile(
+  const routePrefix = purpose === 'trip-proof' && typeof request.route === 'string' && request.route
+    ? request.route.replace(/[^\w.-]/g, '_').slice(0, 24) + '_'
+    : '';
+  const busPrefix = purpose === 'trip-proof' && typeof request.prefix === 'string' && request.prefix
+    ? request.prefix.replace(/[^\w.-]/g, '').slice(0, 16) + '_'
+    : '';
+  const safeName = (routePrefix + busPrefix + originalName.replace(/[^\w.-]/g, '_')).slice(0, 100) || 'imagem';
+
+  const targetFolderId = (purpose === 'trip-proof' && typeof request.targetFolderId === 'string' && /^[\w-]{10,120}$/.test(request.targetFolderId))
+    ? request.targetFolderId
+    : folderId;
+
+  const file = DriveApp.getFolderById(targetFolderId).createFile(
     Utilities.newBlob(bytes, request.mimeType, safeName),
   );
   file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
@@ -88,9 +104,9 @@ function uploadImage_(request) {
   };
 }
 
-function verifyDeveloper_(idToken, apiKey, developerUid) {
+function verifyAuthenticatedUser_(idToken, apiKey) {
   if (typeof idToken !== 'string' || idToken.length < 100) {
-    throw publicError_('Entre novamente como desenvolvedor para enviar imagens.');
+    throw publicError_('Entre na sua conta para enviar comprovantes.');
   }
 
   const response = UrlFetchApp.fetch(
@@ -104,13 +120,21 @@ function verifyDeveloper_(idToken, apiKey, developerUid) {
   );
 
   if (response.getResponseCode() !== 200) {
-    throw publicError_('Sua sessão expirou. Entre novamente e tente enviar a imagem.');
+    throw publicError_('Sua sessão expirou. Entre novamente e tente enviar a foto.');
   }
 
   const result = JSON.parse(response.getContentText());
   const user = result.users && result.users[0];
-  if (!user || user.localId !== developerUid) {
-    throw publicError_('Somente o desenvolvedor autorizado pode enviar imagens.');
+  if (!user || !user.localId) {
+    throw publicError_('Não foi possível confirmar sua conta para envio.');
+  }
+  return user;
+}
+
+function verifyDeveloper_(idToken, apiKey, developerUid) {
+  const user = verifyAuthenticatedUser_(idToken, apiKey);
+  if (user.localId !== developerUid) {
+    throw publicError_('Somente o desenvolvedor autorizado pode enviar imagens de comunicados.');
   }
 }
 

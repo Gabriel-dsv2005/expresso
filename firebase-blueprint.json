@@ -62,6 +62,9 @@
         "createdAt": { "type": "string", "format": "date-time" },
         "assignedUid": { "type": "string" },
         "assignedName": { "type": "string" },
+        "mentionedUid": { "type": "string" },
+        "mentionedName": { "type": "string", "maxLength": 60 },
+        "pinnedForMentioned": { "type": "boolean" },
         "status": { "type": "string", "enum": ["open", "completed"] }
       },
       "required": ["route", "company", "date", "time", "prefix", "notes", "journeys", "createdBy", "createdAt"]
@@ -94,9 +97,64 @@
       "properties": {
         "participants": { "type": "array" },
         "lastMessage": { "type": "string", "maxLength": 1000 },
+        "lastSenderUid": { "type": "string" },
+        "lastSenderName": { "type": "string", "maxLength": 60 },
+        "lastMentionedUids": { "type": "array" },
         "lastMessageAt": { "type": "string", "format": "date-time" }
       },
       "required": ["participants", "lastMessage", "lastMessageAt"]
+    },
+    "GroupChat": {
+      "title": "GroupChat",
+      "description": "Team group chat supporting mentions, quote-replies, and photo proofs.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "maxLength": 80 },
+        "description": { "type": "string", "maxLength": 240 },
+        "members": { "type": "array" },
+        "createdBy": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "lastMessage": { "type": "string", "maxLength": 1000 },
+        "lastSenderUid": { "type": "string" },
+        "lastSenderName": { "type": "string", "maxLength": 60 },
+        "lastMentionedUids": { "type": "array" },
+        "lastMessageAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "members", "createdBy", "createdAt", "lastMessage", "lastMessageAt"]
+    },
+    "TripProof": {
+      "title": "TripProof",
+      "description": "Driver bus trip proof hosted in personal or shared owner Google Drive.",
+      "type": "object",
+      "properties": {
+        "driverUid": { "type": "string" },
+        "driverName": { "type": "string", "maxLength": 60 },
+        "route": { "type": "string", "maxLength": 120 },
+        "prefix": { "type": "string", "maxLength": 24 },
+        "caption": { "type": "string", "maxLength": 300 },
+        "imageUrl": { "type": "string", "maxLength": 2048 },
+        "driveFileId": { "type": "string", "maxLength": 200 },
+        "hostingMode": { "type": "string", "enum": ["own-drive", "shared-drive", "link"] },
+        "hostOwnerName": { "type": "string", "maxLength": 80 },
+        "scheduleId": { "type": "string" },
+        "groupId": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["driverUid", "driverName", "imageUrl", "hostingMode", "createdAt"]
+    },
+    "SharedDriveConfig": {
+      "title": "SharedDriveConfig",
+      "description": "Shared Google Drive fallback configuration managed by the owner/admins.",
+      "type": "object",
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "appsScriptUrl": { "type": "string", "maxLength": 500 },
+        "sharedFolderId": { "type": "string", "maxLength": 200 },
+        "sharedFolderUrl": { "type": "string", "maxLength": 500 },
+        "ownerName": { "type": "string", "maxLength": 80 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["enabled", "ownerName", "updatedAt"]
     },
     "VisualProAccess": {
       "title": "VisualProAccess",
@@ -170,6 +228,18 @@
     "/conversations/{conversationId}": {
       "schema": { "$ref": "#/entities/Conversation" },
       "description": "Private chats."
+    },
+    "/groupChats/{groupId}": {
+      "schema": { "$ref": "#/entities/GroupChat" },
+      "description": "Group chats for drivers and admins."
+    },
+    "/tripProofs/{proofId}": {
+      "schema": { "$ref": "#/entities/TripProof" },
+      "description": "Bus trip proof photos hosted on personal or shared Google Drive."
+    },
+    "/workspaceConfig/{configId}": {
+      "schema": { "$ref": "#/entities/SharedDriveConfig" },
+      "description": "Shared Google Drive fallback settings."
     },
     "/visualProAccess/{uid}": {
       "schema": { "$ref": "#/entities/VisualProAccess" },

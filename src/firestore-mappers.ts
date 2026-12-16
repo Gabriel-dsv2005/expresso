@@ -1,11 +1,17 @@
 import type { DocumentData, Timestamp } from 'firebase/firestore'
 import type {
+  ChatMessage,
   CheckInStatus,
   CompletedTrip,
   CompletedTripReport,
+  GroupChat,
   Journey,
   JourneyCheckIn,
+  MessageReplyRef,
+  PhotoHostingMode,
   Schedule,
+  SharedDriveConfig,
+  TripProof,
   TripReportAnswers,
   UserProfile,
   YesNoAnswer,
@@ -110,6 +116,11 @@ export function getSchedule(snapshot: { id: string; data: () => DocumentData }):
     journeys,
     assignedUid: typeof data.assignedUid === 'string' ? data.assignedUid : null,
     assignedName: typeof data.assignedName === 'string' ? data.assignedName : null,
+    mentionedUid: typeof data.mentionedUid === 'string' && data.mentionedUid ? data.mentionedUid : null,
+    mentionedName: typeof data.mentionedName === 'string' && data.mentionedName ? data.mentionedName : null,
+    pinnedForMentioned: typeof data.mentionedUid === 'string' && Boolean(data.mentionedUid)
+      ? data.pinnedForMentioned !== false
+      : false,
     createdBy: typeof data.createdBy === 'string' ? data.createdBy : '',
     status: data.status === 'completed' ? 'completed' : 'open',
     checkIns: parseCheckInsMap(data.checkIns),
@@ -141,3 +152,107 @@ export function getCompletedTrip(snapshot: { id: string; data: () => DocumentDat
     completedAt,
   }
 }
+
+function parseTimestamp(value: unknown): Timestamp | null {
+  if (value && typeof (value as Timestamp).toDate === 'function') {
+    return value as Timestamp
+  }
+  return null
+}
+
+function parseStringArray(value: unknown): string[] {
+  return Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string' && Boolean(item)) : []
+}
+
+function parseReplyRef(value: unknown): MessageReplyRef | null {
+  if (!value || typeof value !== 'object') return null
+  const record = value as Record<string, unknown>
+  if (typeof record.senderName !== 'string' || typeof record.text !== 'string') return null
+  return {
+    messageId: typeof record.messageId === 'string' ? record.messageId : '',
+    senderName: record.senderName,
+    text: record.text,
+  }
+}
+
+function parsePhotoHosting(value: unknown): PhotoHostingMode | undefined {
+  if (value === 'own-drive' || value === 'shared-drive' || value === 'link') return value
+  return undefined
+}
+
+export function getChatMessage(id: string, data: DocumentData): ChatMessage {
+  return {
+    id,
+    senderUid: typeof data.senderUid === 'string' ? data.senderUid : '',
+    senderName: typeof data.senderName === 'string' ? data.senderName : 'Membro',
+    senderRole: data.senderRole === 'admin' ? 'admin' : 'member',
+    text: typeof data.text === 'string' ? data.text : '',
+    createdAt: parseTimestamp(data.createdAt),
+    ...(typeof data.createdAtIso === 'string' ? { createdAtIso: data.createdAtIso } : {}),
+    mentionedUids: parseStringArray(data.mentionedUids),
+    replyTo: parseReplyRef(data.replyTo),
+    ...(typeof data.photoUrl === 'string' && data.photoUrl ? { photoUrl: data.photoUrl } : {}),
+    ...(typeof data.photoFileId === 'string' && data.photoFileId ? { photoFileId: data.photoFileId } : {}),
+    ...(parsePhotoHosting(data.photoHosting) ? { photoHosting: parsePhotoHosting(data.photoHosting) } : {}),
+    ...(typeof data.photoHostName === 'string' && data.photoHostName ? { photoHostName: data.photoHostName } : {}),
+    ...(typeof data.proofRoute === 'string' && data.proofRoute ? { proofRoute: data.proofRoute } : {}),
+    ...(typeof data.proofPrefix === 'string' && data.proofPrefix ? { proofPrefix: data.proofPrefix } : {}),
+  }
+}
+
+export function getGroupChat(snapshot: { id: string; data: () => DocumentData }): GroupChat {
+  const data = snapshot.data()
+  return {
+    id: snapshot.id,
+    name: typeof data.name === 'string' ? data.name : 'Grupo sem nome',
+    description: typeof data.description === 'string' ? data.description : '',
+    members: parseStringArray(data.members),
+    createdBy: typeof data.createdBy === 'string' ? data.createdBy : '',
+    createdAt: parseTimestamp(data.createdAt),
+    lastMessage: typeof data.lastMessage === 'string' ? data.lastMessage : '',
+    ...(typeof data.lastSenderUid === 'string' ? { lastSenderUid: data.lastSenderUid } : {}),
+    ...(typeof data.lastSenderName === 'string' ? { lastSenderName: data.lastSenderName } : {}),
+    lastMentionedUids: parseStringArray(data.lastMentionedUids),
+    lastMessageAt: parseTimestamp(data.lastMessageAt),
+  }
+}
+
+export function getTripProof(snapshot: { id: string; data: () => DocumentData }): TripProof {
+  const data = snapshot.data()
+  return {
+    id: snapshot.id,
+    driverUid: typeof data.driverUid === 'string' ? data.driverUid : '',
+    driverName: typeof data.driverName === 'string' ? data.driverName : 'Motorista',
+    route: typeof data.route === 'string' ? data.route : '',
+    prefix: typeof data.prefix === 'string' ? data.prefix : '',
+    caption: typeof data.caption === 'string' ? data.caption : '',
+    imageUrl: typeof data.imageUrl === 'string' ? data.imageUrl : '',
+    driveFileId: typeof data.driveFileId === 'string' ? data.driveFileId : '',
+    hostingMode: parsePhotoHosting(data.hostingMode) ?? 'link',
+    hostOwnerName: typeof data.hostOwnerName === 'string' ? data.hostOwnerName : '',
+    scheduleId: typeof data.scheduleId === 'string' ? data.scheduleId : '',
+    groupId: typeof data.groupId === 'string' ? data.groupId : '',
+    createdAt: parseTimestamp(data.createdAt),
+    ...(typeof data.createdAtIso === 'string' ? { createdAtIso: data.createdAtIso } : {}),
+  }
+}
+
+export function getSharedDriveConfig(data: DocumentData | undefined): SharedDriveConfig {
+  if (!data) {
+    return {
+      enabled: false,
+      appsScriptUrl: '',
+      sharedFolderId: '',
+      sharedFolderUrl: '',
+      ownerName: 'Gabriel (Administração)',
+    }
+  }
+  return {
+    enabled: data.enabled !== false,
+    appsScriptUrl: typeof data.appsScriptUrl === 'string' ? data.appsScriptUrl : '',
+    sharedFolderId: typeof data.sharedFolderId === 'string' ? data.sharedFolderId : '',
+    sharedFolderUrl: typeof data.sharedFolderUrl === 'string' ? data.sharedFolderUrl : '',
+    ownerName: typeof data.ownerName === 'string' && data.ownerName ? data.ownerName : 'Gabriel (Administração)',
+  }
+}
+

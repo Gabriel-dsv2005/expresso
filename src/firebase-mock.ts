@@ -371,7 +371,17 @@ export const mockFirebaseAuth = {
 
 export const mockFirestore = {}
 
-export class MockGoogleAuthProvider {}
+export class MockGoogleAuthProvider {
+  addScope(_scope: string) {
+    return this
+  }
+  setCustomParameters(_params: Record<string, string>) {
+    return this
+  }
+  static credentialFromResult(_result: unknown) {
+    return null
+  }
+}
 
 export function mockOnAuthStateChanged(_auth: Auth, callback: (user: User | null) => void): () => void {
   ensureInitialized()
@@ -470,6 +480,16 @@ export async function mockSignInWithPopup(_auth: Auth, _provider: AuthProvider) 
   localStorage.setItem(SESSION_STORAGE_KEY, uid)
   notifyAuthListeners()
   return { user: currentMockUser }
+}
+
+export async function mockLinkWithPopup(user: User, _provider: AuthProvider) {
+  ensureInitialized()
+  return { user }
+}
+
+export async function mockReauthenticateWithPopup(user: User, _provider: AuthProvider) {
+  ensureInitialized()
+  return { user }
 }
 
 export async function mockSignInAnonymously(_auth: Auth) {

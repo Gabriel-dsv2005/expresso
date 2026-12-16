@@ -77,7 +77,11 @@ export function createAppTemplate(prefixEntryCount: string, prefixCompanyCount: 
       </button>
       <button class="nav-link" data-view="chat" type="button">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11.5a7.5 7.5 0 0 1-7.5 7.5H5l1.2-3.1A7.5 7.5 0 1 1 20 11.5Z"/><path d="M8.5 11.5h.01m4 0h.01m4 0h.01"/></svg>
-        Conversas privadas
+        Conversas e Grupos
+      </button>
+      <button class="nav-link" data-view="workspace" type="button">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 4 17h16L12 3Z"/><path d="M8.5 13h7"/></svg>
+        Drive, Docs &amp; Sheets
       </button>
       <button class="nav-link" data-view="visual-pro" type="button">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 17.5h17L19 7.5l-4.5 4-2.5-5-2.5 5-4.5-4-1.5 10Z"/><path d="M4.5 20h15"/></svg>
@@ -87,9 +91,10 @@ export function createAppTemplate(prefixEntryCount: string, prefixCompanyCount: 
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 5 6v6c0 4.6 3 8.4 7 9.5 4-1.1 7-4.9 7-9.5V6l-7-3Z"/><path d="M9.5 12.2 11.2 14l3.5-3.8"/></svg>
         Privacidade e Contato
       </button>
-      <button class="nav-link is-hidden" id="dev-ai-nav" data-view="dev-ai" type="button">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M9.5 3.5V7m5-3.5V7m-5 10v3.5m5-3.5v3.5M3.5 9.5H7m-3.5 5H7m10-5h3.5M17 14.5h3.5"/></svg>
-        Estúdio IA (Dev)
+
+      <button class="nav-link is-hidden" id="schedule-editor-nav" data-view="schedule-editor" type="button">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 8v8M8 12h8"/></svg>
+        Nova escala
       </button>
       <button class="nav-link is-hidden" id="admin-nav" data-view="admin" type="button">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19.5h16M6 17V9m6 8V5m6 12v-5M4 9l8-4 8 7"/></svg>
@@ -114,6 +119,10 @@ export function createAppTemplate(prefixEntryCount: string, prefixCompanyCount: 
       </button>
       <div class="breadcrumb"><span>Equipe</span><span class="crumb-separator">/</span><strong id="breadcrumb-current">Escalas livres</strong></div>
       <div class="account-controls">
+        <button class="notification-pill-button" id="topbar-notification-btn" type="button" title="Ativar ou gerenciar notificações do sistema">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 17H5l1.4-1.4A2 2 0 0 0 7 14.2V10a5 5 0 0 1 10 0v4.2a2 2 0 0 0 .6 1.4L19 17h-4Z"/><path d="M10 17a2 2 0 0 0 4 0"/></svg>
+          <span id="topbar-notification-label">Notificações</span>
+        </button>
         <div class="user-badge">
           <span class="driver-avatar" id="driver-avatar"></span>
           <span class="user-badge-label"><small id="user-role">MOTORISTA</small><strong id="user-name"></strong></span>
@@ -246,24 +255,100 @@ export function createAppTemplate(prefixEntryCount: string, prefixCompanyCount: 
     <div class="page-content is-hidden" id="chat-page">
       <section class="welcome-row">
         <div>
-          <div class="eyebrow"><span class="eyebrow-line"></span> CONVERSAS DA EQUIPE</div>
-          <h1>Conversas privadas<span class="heading-period">.</span></h1>
-          <p class="page-description">Escolha qualquer pessoa da equipe para conversar em particular.</p>
+          <div class="eyebrow"><span class="eyebrow-line"></span> COMUNICAÇÃO DA EQUIPE</div>
+          <h1>Conversas e Grupos<span class="heading-period">.</span></h1>
+          <p class="page-description">Converse em particular ou em grupos, mencione colegas com @, responda mensagens e envie fotos de comprovante pelo Google Drive.</p>
+        </div>
+        <div class="chat-header-actions">
+          <button type="button" class="secondary-button" id="chat-notification-toggle">Ativar notificações</button>
+          <button type="button" class="secondary-button" id="open-workspace-from-chat">Abrir Drive &amp; Docs</button>
+          <button type="button" class="primary-button" id="open-create-group">+ Novo grupo</button>
         </div>
       </section>
       <section class="direct-chat-layout">
         <aside class="direct-contact-list">
-          <div class="chat-panel-heading"><div><span class="section-kicker">EXPRESSO HORIZONTE</span><h2>Equipe</h2></div></div>
+          <div class="chat-panel-heading">
+            <div><span class="section-kicker">EXPRESSO HORIZONTE</span><h2>Grupos e Equipe</h2></div>
+          </div>
+          <div class="chat-filter-tabs" role="tablist" aria-label="Filtrar conversas">
+            <button type="button" class="chat-filter-tab active" id="chat-filter-all" data-chat-filter="all" role="tab" aria-selected="true">Todos</button>
+            <button type="button" class="chat-filter-tab" id="chat-filter-groups" data-chat-filter="groups" role="tab" aria-selected="false">Grupos</button>
+            <button type="button" class="chat-filter-tab" id="chat-filter-private" data-chat-filter="private" role="tab" aria-selected="false">Privadas</button>
+          </div>
           <div id="direct-contacts" class="admin-contacts"></div>
         </aside>
         <div class="chat-panel direct-chat-panel">
-          <div class="chat-panel-heading"><div><span class="section-kicker">CONVERSA PRIVADA</span><h2 id="driver-chat-title">Escolha uma pessoa</h2><p id="driver-chat-subtitle">As mensagens são visíveis apenas aos participantes.</p></div><span class="chat-private-badge">Privado</span></div>
+          <div class="chat-panel-heading">
+            <div>
+              <span class="section-kicker" id="driver-chat-kicker">CONVERSA</span>
+              <h2 id="driver-chat-title">Escolha um grupo ou pessoa</h2>
+              <p id="driver-chat-subtitle">Mensagens privadas, grupos e comprovantes em foto sincronizados em tempo real.</p>
+            </div>
+            <div class="chat-panel-head-tools">
+              <button type="button" class="secondary-button is-hidden" id="manage-group-button">Membros</button>
+              <span class="chat-private-badge" id="driver-chat-badge">Equipe</span>
+            </div>
+          </div>
           <div class="chat-messages" id="driver-messages" aria-live="polite"></div>
-          <form class="chat-compose" id="driver-chat-form">
-            <label class="sr-only" for="driver-chat-input">Escreva sua mensagem</label>
-            <textarea id="driver-chat-input" name="message" rows="1" maxlength="1000" placeholder="Selecione alguém para conversar..." required disabled></textarea>
-            <button type="submit" class="primary-button" disabled>Enviar</button>
-          </form>
+
+          <div class="chat-composer-wrapper">
+            <div class="chat-mention-popover is-hidden" id="chat-mention-popover" role="listbox" aria-label="Mencionar pessoa da equipe"></div>
+            <div class="chat-reply-preview is-hidden" id="chat-reply-preview">
+              <div class="chat-reply-preview-body">
+                <strong id="chat-reply-preview-sender"></strong>
+                <span id="chat-reply-preview-text"></span>
+              </div>
+              <button type="button" class="icon-button" id="chat-reply-cancel" aria-label="Cancelar resposta">×</button>
+            </div>
+            <div class="chat-photo-drawer is-hidden" id="chat-photo-drawer">
+              <div class="chat-photo-drawer-head">
+                <div>
+                  <strong>Enviar foto de comprovante da viagem</strong>
+                  <small id="chat-photo-storage-hint">Usa seu Google Drive ou, sem espaço/conexão, o Drive compartilhado da administração.</small>
+                </div>
+                <button type="button" class="icon-button" id="chat-photo-close" aria-label="Fechar anexo de foto">×</button>
+              </div>
+              <div class="chat-photo-grid">
+                <label class="form-field">
+                  <span class="form-field-label">Imagem da viagem / ônibus</span>
+                  <input id="chat-photo-file" type="file" accept="image/jpeg,image/png,image/webp,image/gif">
+                </label>
+                <label class="form-field">
+                  <span class="form-field-label">Linha</span>
+                  <input id="chat-proof-route" type="text" maxlength="100" placeholder="Ex.: 756 ou 506">
+                </label>
+                <label class="form-field">
+                  <span class="form-field-label">Prefixo</span>
+                  <input id="chat-proof-prefix" type="text" maxlength="20" placeholder="Ex.: 22357">
+                </label>
+                <label class="form-field">
+                  <span class="form-field-label">Onde hospedar</span>
+                  <select id="chat-proof-hosting">
+                    <option value="auto">Automático (meu Drive ou Drive compartilhado)</option>
+                    <option value="own-drive">Meu Google Drive</option>
+                    <option value="shared-drive">Drive compartilhado da administração</option>
+                  </select>
+                </label>
+              </div>
+              <div class="chat-photo-preview-row is-hidden" id="chat-photo-preview-row">
+                <img id="chat-photo-preview-img" alt="Prévia do comprovante">
+                <div class="chat-photo-preview-meta">
+                  <strong id="chat-photo-preview-name"></strong>
+                  <small id="chat-photo-preview-size"></small>
+                </div>
+                <button type="button" class="text-button" id="chat-photo-clear">Remover foto</button>
+              </div>
+            </div>
+            <form class="chat-compose" id="driver-chat-form">
+              <div class="chat-compose-tools">
+                <button type="button" class="chat-tool-button" id="toggle-photo-proof" title="Anexar foto de comprovante no Google Drive" disabled>Foto</button>
+                <button type="button" class="chat-tool-button" id="insert-mention-btn" title="Mencionar colega com @" disabled>@</button>
+              </div>
+              <label class="sr-only" for="driver-chat-input">Escreva sua mensagem</label>
+              <textarea id="driver-chat-input" name="message" rows="1" maxlength="1000" placeholder="Selecione um grupo ou conversa... Use @ para mencionar" disabled></textarea>
+              <button type="submit" class="primary-button" disabled>Enviar</button>
+            </form>
+          </div>
         </div>
       </section>
     </div>
@@ -319,6 +404,10 @@ export function createAppTemplate(prefixEntryCount: string, prefixCompanyCount: 
       </section>
     </div>
 
+    <div class="page-content is-hidden" id="workspace-page">
+      <div id="workspace-root"></div>
+    </div>
+
     <div class="page-content is-hidden" id="visual-pro-page">
       <div id="visual-pro-root"></div>
     </div>
@@ -327,9 +416,102 @@ export function createAppTemplate(prefixEntryCount: string, prefixCompanyCount: 
       <div id="privacy-root"></div>
     </div>
 
-    <div class="page-content is-hidden" id="dev-ai-page">
-      <div id="dev-ai-root"></div>
+    <div class="page-content is-hidden" id="schedule-editor-page">
+      <section class="welcome-row">
+        <div>
+          <div class="eyebrow"><span class="eyebrow-line"></span> <span id="schedule-editor-kicker">NOVA OPORTUNIDADE</span></div>
+          <h1 id="schedule-editor-title">Adicionar escala livre<span class="heading-period">.</span></h1>
+          <p class="page-description" id="schedule-editor-description">Preencha os dados da viagem para que outro motorista possa escolhê-la.</p>
+        </div>
+        <div class="schedule-editor-header-actions">
+          <button type="button" class="secondary-button is-hidden" id="clear-schedule-draft">Limpar rascunho</button>
+          <button type="button" class="secondary-button" id="cancel-schedule-editor">← Voltar para escalas</button>
+        </div>
+      </section>
+
+      <form id="schedule-form" class="schedule-editor-form">
+        <div class="schedule-editor-layout">
+          <div class="schedule-editor-main">
+            <section class="schedule-editor-card">
+              <div class="schedule-editor-card-head">
+                <span class="section-kicker">INFORMAÇÕES DA VIAGEM</span>
+                <h2>Linha, data e veículo</h2>
+              </div>
+              <div class="form-grid">
+                <label class="form-field field-wide"><span class="form-field-label">Linha ou destino <span class="required-mark" aria-hidden="true">*</span></span><input name="route" placeholder="Ex.: 506 — Terminal Itacibá" required maxlength="100"></label>
+                <label class="form-field"><span class="form-field-label">Data da viagem <span class="required-mark" aria-hidden="true">*</span></span><input name="date" type="date" required></label>
+                <label class="form-field"><span class="form-field-label">Empresa</span><input id="schedule-company" name="company" placeholder="Ex.: Serramar" maxlength="60"></label>
+                <label class="form-field field-wide"><span class="form-field-label">Carro / prefixo</span>
+                  <div class="prefix-picker">
+                    <input id="prefix-input" name="prefix" role="combobox" aria-autocomplete="list" aria-controls="prefix-results" aria-expanded="false" aria-label="Pesquisar ou selecionar carro / prefixo" placeholder="Pesquise por empresa ou prefixo" maxlength="20" autocomplete="off">
+                    <button type="button" class="prefix-toggle" id="prefix-toggle" aria-label="Mostrar prefixos" aria-expanded="false">⌄</button>
+                    <div id="prefix-options" class="prefix-options" hidden></div>
+                  </div>
+                  <small class="form-hint">${prefixEntryCount} itens em ${prefixCompanyCount} categorias. Busque empresa ou número; selecionar preenche a empresa. Também pode digitar outro prefixo.</small>
+                </label>
+                <label class="form-field field-wide"><span class="form-field-label">Observações</span><textarea name="notes" rows="3" placeholder="Ponto de encontro, orientações ou detalhes adicionais (dica: você também pode selecionar uma conta ao lado)" maxlength="300"></textarea></label>
+              </div>
+            </section>
+
+            <section class="schedule-editor-card">
+              <div class="journey-editor">
+                <div class="journey-editor-heading">
+                  <div>
+                    <span class="section-kicker">ITINERÁRIO E HORÁRIOS</span>
+                    <h2 class="schedule-editor-subhead">Viagens e atividades <b aria-hidden="true">*</b></h2>
+                    <p>Adicione todos os horários desta escala, incluindo intervalo e recolhe.</p>
+                  </div>
+                  <button type="button" class="add-journey-button" id="add-journey">+ Adicionar etapa</button>
+                </div>
+                <div id="journey-fields" class="journey-fields"></div>
+              </div>
+            </section>
+          </div>
+
+          <aside class="schedule-editor-side" aria-label="Menção de usuário e resumo">
+            <section class="schedule-editor-card mention-editor-card">
+              <div class="schedule-editor-card-head">
+                <span class="section-kicker">MENÇÃO E DESTAQUE</span>
+                <h2>Mencionar usuário</h2>
+              </div>
+              <p class="schedule-editor-card-desc">Escolha uma conta da equipe para mencionar nesta escala. Ela ficará <strong>fixada no topo de Escalas livres</strong> para essa pessoa.</p>
+
+              <label class="form-field">
+                <span class="form-field-label">Pesquisar conta</span>
+                <input id="mention-user-search" type="search" placeholder="Digite @ ou o nome da conta..." autocomplete="off">
+              </label>
+
+              <div id="mention-selected-preview" class="mention-selected-preview is-hidden"></div>
+              <div id="mention-user-list" class="mention-user-list" role="listbox" aria-label="Usuários da equipe disponíveis para menção"></div>
+
+              <label class="mention-pin-toggle">
+                <input type="checkbox" id="mention-pin-checkbox" checked>
+                <span>
+                  <strong>Fixar no topo para a conta mencionada</strong>
+                  <small>Mantém esta escala no início de Escalas livres quando essa pessoa acessar.</small>
+                </span>
+              </label>
+            </section>
+
+            <section class="schedule-editor-card schedule-editor-summary-card">
+              <div class="schedule-editor-card-head">
+                <span class="section-kicker">RESUMO DA PUBLICAÇÃO</span>
+                <h2>Conferência final</h2>
+              </div>
+              <div id="schedule-editor-summary" class="schedule-editor-summary"></div>
+              <p id="schedule-draft-status" class="schedule-draft-status"></p>
+              <div class="schedule-editor-actions">
+                <button type="button" class="secondary-button" id="cancel-dialog">Cancelar</button>
+                <button type="submit" class="primary-button" id="schedule-submit-button">Publicar escala <span aria-hidden="true">→</span></button>
+              </div>
+            </section>
+          </aside>
+        </div>
+      </form>
+
+      <footer class="page-footer"><span>EXPRESSO HORIZONTE</span><span>Editor completo de escalas · rascunho salvo automaticamente.</span></footer>
     </div>
+
 
     <footer class="app-global-footer" aria-label="Rodapé do Expresso Horizonte">
       <div class="app-global-footer-brand">
@@ -379,50 +561,6 @@ export function createAppTemplate(prefixEntryCount: string, prefixCompanyCount: 
     </form>
   </dialog>
 
-  <dialog id="schedule-dialog" class="schedule-dialog">
-    <form id="schedule-form">
-      <div class="dialog-heading">
-        <div><span class="section-kicker" id="schedule-dialog-kicker">NOVA OPORTUNIDADE</span><h2 id="schedule-dialog-title">Adicionar escala livre</h2></div>
-        <button type="button" class="icon-button" id="close-dialog" aria-label="Fechar formulário">×</button>
-      </div>
-      <p class="dialog-description" id="schedule-dialog-description">Preencha os dados da viagem para que outro motorista possa escolhê-la.</p>
-      <div class="dev-schedule-ai-box is-hidden" id="dev-schedule-ai-box">
-        <div class="dev-schedule-ai-head">
-          <span class="section-kicker">ASSISTENTE IA · SOMENTE DEV</span>
-          <small>Descreva linha, empresa e horários para preencher o formulário automaticamente.</small>
-        </div>
-        <div class="dev-schedule-ai-controls">
-          <input id="dev-schedule-ai-input" type="text" maxlength="500" placeholder="Ex.: Linha 506 Serramar saída 06:00 Itaciba, retorno 07:30 Laranjeiras, recolhe 09:10">
-          <button type="button" class="secondary-button" id="dev-schedule-ai-fill">Preencher com IA</button>
-        </div>
-      </div>
-      <div class="form-grid">
-        <label class="form-field field-wide"><span class="form-field-label">Linha ou destino <span class="required-mark" aria-hidden="true">*</span></span><input name="route" placeholder="Ex.: 506 — Terminal Itacibá" required maxlength="100"></label>
-        <label class="form-field"><span class="form-field-label">Data da viagem <span class="required-mark" aria-hidden="true">*</span></span><input name="date" type="date" required></label>
-        <label class="form-field"><span class="form-field-label">Empresa</span><input id="schedule-company" name="company" placeholder="Ex.: Serramar" maxlength="60"></label>
-        <label class="form-field field-wide"><span class="form-field-label">Carro / prefixo</span>
-          <div class="prefix-picker">
-            <input id="prefix-input" name="prefix" role="combobox" aria-autocomplete="list" aria-controls="prefix-results" aria-expanded="false" aria-label="Pesquisar ou selecionar carro / prefixo" placeholder="Pesquise por empresa ou prefixo" maxlength="20" autocomplete="off">
-            <button type="button" class="prefix-toggle" id="prefix-toggle" aria-label="Mostrar prefixos" aria-expanded="false">⌄</button>
-            <div id="prefix-options" class="prefix-options" hidden></div>
-          </div>
-          <small class="form-hint">${prefixEntryCount} itens em ${prefixCompanyCount} categorias. Busque empresa ou número; selecionar preenche a empresa. Também pode digitar outro prefixo.</small>
-        </label>
-        <div class="journey-editor field-wide">
-          <div class="journey-editor-heading">
-            <div><span class="form-section-title">Viagens e atividades <b>*</b></span><p>Adicione todos os horários desta escala, incluindo intervalo e recolhe.</p></div>
-            <button type="button" class="add-journey-button" id="add-journey">+ Adicionar etapa</button>
-          </div>
-          <div id="journey-fields" class="journey-fields"></div>
-        </div>
-        <label class="form-field field-wide"><span class="form-field-label">Observações</span><textarea name="notes" rows="3" placeholder="Ponto de encontro, orientações ou detalhes adicionais" maxlength="300"></textarea></label>
-      </div>
-      <div class="dialog-actions">
-        <button type="button" class="secondary-button" id="cancel-dialog">Cancelar</button>
-        <button type="submit" class="primary-button" id="schedule-submit-button">Publicar escala <span aria-hidden="true">→</span></button>
-      </div>
-    </form>
-  </dialog>
 
   <dialog id="checkin-dialog" class="schedule-dialog checkin-dialog">
     <form id="checkin-form">
@@ -537,6 +675,67 @@ export function createAppTemplate(prefixEntryCount: string, prefixCompanyCount: 
         </div>
       </div>
     </form>
+  </dialog>
+
+  <dialog id="group-dialog" class="schedule-dialog">
+    <form id="group-form">
+      <div class="dialog-heading">
+        <div>
+          <span class="section-kicker">GRUPOS DA EQUIPE</span>
+          <h2 id="group-dialog-title">Criar novo grupo</h2>
+        </div>
+        <button type="button" class="icon-button" id="close-group-dialog" aria-label="Fechar grupo">×</button>
+      </div>
+      <label class="form-field">
+        <span class="form-field-label">Nome do grupo <span class="required-mark" aria-hidden="true">*</span></span>
+        <input id="group-name-input" name="name" maxlength="80" required placeholder="Ex.: Linha 756 / Comprovantes da noite">
+      </label>
+      <label class="form-field">
+        <span class="form-field-label">Descrição opcional</span>
+        <input id="group-desc-input" name="description" maxlength="240" placeholder="Ex.: Grupo para confirmar saídas, fotos e recados">
+      </label>
+      <div class="form-field">
+        <span class="form-field-label">Participantes do grupo</span>
+        <div id="group-members-list" class="group-members-picker"></div>
+      </div>
+      <div class="dialog-actions">
+        <button type="button" class="secondary-button" id="cancel-group-dialog">Cancelar</button>
+        <button type="submit" class="primary-button" id="group-submit-button">Salvar grupo</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="photo-lightbox-dialog" class="photo-lightbox-dialog">
+    <div class="photo-lightbox-head">
+      <div>
+        <strong id="lightbox-title">Comprovante da viagem</strong>
+        <small id="lightbox-meta"></small>
+      </div>
+      <div class="photo-lightbox-actions">
+        <a id="lightbox-external-link" class="secondary-button" href="#" target="_blank" rel="noopener noreferrer">Abrir no Drive</a>
+        <button type="button" class="icon-button" id="close-lightbox-dialog" aria-label="Fechar visualização">×</button>
+      </div>
+    </div>
+    <div class="photo-lightbox-stage">
+      <img id="lightbox-image" alt="Foto de comprovante ampliada">
+    </div>
+  </dialog>
+
+  <dialog id="workspace-confirm-dialog" class="schedule-dialog workspace-confirm-dialog">
+    <div class="workspace-confirm-body">
+      <div class="dialog-heading">
+        <div>
+          <span class="section-kicker">CONFIRMAÇÃO GOOGLE WORKSPACE</span>
+          <h2 id="workspace-confirm-title">Confirmar ação</h2>
+        </div>
+      </div>
+      <p class="dialog-description" id="workspace-confirm-description"></p>
+      <ul id="workspace-confirm-details" class="workspace-confirm-details"></ul>
+      <div class="dialog-actions">
+        <button type="button" class="secondary-button" id="workspace-confirm-cancel">Cancelar</button>
+        <button type="button" class="primary-button" id="workspace-confirm-accept">Confirmar</button>
+      </div>
+    </div>
   </dialog>
 
   </div>

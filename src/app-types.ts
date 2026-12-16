@@ -70,6 +70,9 @@ export type Schedule = {
   journeys: Journey[]
   assignedUid: string | null
   assignedName: string | null
+  mentionedUid: string | null
+  mentionedName: string | null
+  pinnedForMentioned: boolean
   createdBy: string
   status: 'open' | 'completed'
   checkIns: Record<string, JourneyCheckIn>
@@ -81,6 +84,14 @@ export type Journey = {
   note: string
 }
 
+export type MessageReplyRef = {
+  messageId: string
+  senderName: string
+  text: string
+}
+
+export type PhotoHostingMode = 'own-drive' | 'shared-drive' | 'link'
+
 export type ChatMessage = {
   id: string
   senderUid: string
@@ -88,11 +99,64 @@ export type ChatMessage = {
   senderRole: 'admin' | 'member'
   text: string
   createdAt: Timestamp | null
+  createdAtIso?: string
+  mentionedUids?: string[]
+  replyTo?: MessageReplyRef | null
+  photoUrl?: string
+  photoFileId?: string
+  photoHosting?: PhotoHostingMode
+  photoHostName?: string
+  proofRoute?: string
+  proofPrefix?: string
 }
 
 export type ConversationSummary = {
   id: string
   participants: string[]
   lastMessage: string
+  lastSenderUid?: string
+  lastSenderName?: string
+  lastMentionedUids?: string[]
   lastMessageAt: Timestamp | null
 }
+
+export type GroupChat = {
+  id: string
+  name: string
+  description: string
+  members: string[]
+  createdBy: string
+  createdAt: Timestamp | null
+  lastMessage: string
+  lastSenderUid?: string
+  lastSenderName?: string
+  lastMentionedUids?: string[]
+  lastMessageAt: Timestamp | null
+}
+
+export type TripProof = {
+  id: string
+  driverUid: string
+  driverName: string
+  route: string
+  prefix: string
+  caption: string
+  imageUrl: string
+  driveFileId: string
+  hostingMode: PhotoHostingMode
+  hostOwnerName: string
+  scheduleId: string
+  groupId: string
+  createdAt: Timestamp | null
+  createdAtIso?: string
+  storageSource?: 'cloud' | 'local'
+}
+
+export type SharedDriveConfig = {
+  enabled: boolean
+  appsScriptUrl: string
+  sharedFolderId: string
+  sharedFolderUrl: string
+  ownerName: string
+}
+

@@ -35,10 +35,22 @@ function readFileAsBase64(file: File): Promise<string> {
   })
 }
 
-export async function uploadImageToDrive(file: File, idToken: string): Promise<DriveUploadResult> {
-  const configuredUrl = import.meta.env.VITE_GOOGLE_APPS_SCRIPT_URL
+type DriveUploadPayloadOptions = {
+  endpointUrl?: string
+  purpose?: 'announcement' | 'trip-proof'
+  route?: string
+  prefix?: string
+  targetFolderId?: string
+}
+
+async function performDriveUpload(
+  file: File,
+  idToken: string,
+  options: DriveUploadPayloadOptions = {},
+): Promise<DriveUploadResult> {
+  const configuredUrl = (options.endpointUrl?.trim() || import.meta.env.VITE_GOOGLE_APPS_SCRIPT_URL || '').trim()
   if (!configuredUrl) {
-    throw new Error('Configure VITE_GOOGLE_APPS_SCRIPT_URL para ativar o envio de imagens.')
+    throw new Error('O Drive compartilhado da administração ainda não possui uma URL do Apps Script configurada.')
   }
   if (file.size === 0 || file.size > maxImageBytes) {
     throw new Error('A imagem deve ter até 6 MB.')
@@ -72,6 +84,10 @@ export async function uploadImageToDrive(file: File, idToken: string): Promise<D
   payload.value = JSON.stringify({
     nonce,
     idToken,
+    purpose: options.purpose ?? 'announcement',
+    route: options.route ?? '',
+    prefix: options.prefix ?? '',
+    targetFolderId: options.targetFolderId ?? '',
     fileName: file.name,
     mimeType: file.type,
     base64: await readFileAsBase64(file),
@@ -116,3 +132,22 @@ export async function uploadImageToDrive(file: File, idToken: string): Promise<D
     form.submit()
   })
 }
+
+export async function uploadImageToDrive(file: File, idToken: string): Promise<DriveUploadResult> {
+  return performDriveUpload(file, idToken, { purpose: 'announcement' })
+}
+
+export async function uploadProofToSharedDrive(
+  file: File,
+  idToken: string,
+  options: { endpointUrl?: string; route?: string; prefix?: string; targetFolderId?: string } = {},
+): Promise<DriveUploadResult> {
+  return performDriveUpload(file, idToken, {
+    purpose: 'trip-proof',
+    endpointUrl: options.endpointUrl,
+    route: options.route,
+    prefix: options.prefix,
+    targetFolderId: options.targetFolderId,
+  })
+}
+

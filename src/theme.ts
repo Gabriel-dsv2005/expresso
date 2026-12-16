@@ -1,3 +1,5 @@
+import { COOKIE_THEME_PREF, getCookie, setCookie } from './storage'
+
 const themeStorageKey = 'expresso-horizonte-theme'
 
 export function initializeThemeToggle(onToggle?: () => void) {
@@ -11,8 +13,10 @@ export function initializeThemeToggle(onToggle?: () => void) {
     themeToggleLabel.textContent = enabled ? 'Modo claro' : 'Modo escuro'
     if (!persist) return
 
+    const value = enabled ? 'dark' : 'light'
+    setCookie(COOKIE_THEME_PREF, value, 60 * 60 * 24 * 365)
     try {
-      localStorage.setItem(themeStorageKey, enabled ? 'dark' : 'light')
+      localStorage.setItem(themeStorageKey, value)
     } catch (error) {
       console.error('Não foi possível salvar a preferência de tema.', error)
     }
@@ -20,8 +24,11 @@ export function initializeThemeToggle(onToggle?: () => void) {
 
   let darkModePreference = false
   try {
-    darkModePreference = localStorage.getItem(themeStorageKey) === 'dark'
+    const savedLocal = localStorage.getItem(themeStorageKey)
+    const savedCookie = getCookie(COOKIE_THEME_PREF)
+    darkModePreference = (savedLocal ?? savedCookie) === 'dark'
   } catch (error) {
+    darkModePreference = getCookie(COOKIE_THEME_PREF) === 'dark'
     console.error('Não foi possível carregar a preferência de tema.', error)
   }
   setDarkMode(darkModePreference, false)

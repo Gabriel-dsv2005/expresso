@@ -11,7 +11,9 @@ import {
   GoogleAuthProvider as RealGoogleAuthProvider,
   createUserWithEmailAndPassword as realCreateUserWithEmailAndPassword,
   getAuth,
+  linkWithPopup as realLinkWithPopup,
   onAuthStateChanged as realOnAuthStateChanged,
+  reauthenticateWithPopup as realReauthenticateWithPopup,
   sendPasswordResetEmail as realSendPasswordResetEmail,
   signInAnonymously as realSignInAnonymously,
   signInWithEmailAndPassword as realSignInWithEmailAndPassword,
@@ -54,10 +56,12 @@ import {
   mockFirestore,
   mockGetDoc,
   mockLimit,
+  mockLinkWithPopup,
   mockOnAuthStateChanged,
   mockOnSnapshot,
   mockOrderBy,
   mockQuery,
+  mockReauthenticateWithPopup,
   mockSendPasswordResetEmail,
   mockServerTimestamp,
   mockSetDoc,
@@ -213,6 +217,18 @@ export function signInWithPopup(auth: Auth, provider: AuthProvider) {
   return isFirebaseConfigured
     ? realSignInWithPopup(auth, provider)
     : mockSignInWithPopup(auth, provider)
+}
+
+export function linkWithPopup(user: User, provider: AuthProvider) {
+  return isFirebaseConfigured
+    ? realLinkWithPopup(user, provider)
+    : mockLinkWithPopup(user, provider)
+}
+
+export function reauthenticateWithPopup(user: User, provider: AuthProvider) {
+  return isFirebaseConfigured
+    ? realReauthenticateWithPopup(user, provider)
+    : mockReauthenticateWithPopup(user, provider)
 }
 
 export function signInAnonymously(auth: Auth) {
