@@ -280,7 +280,9 @@ export function initializeWorkspace(
       showToast('Google Workspace conectado com sucesso!')
       await refreshDriveQuotaAndLists()
     } catch (error) {
-      console.error('Erro ao conectar Google Workspace:', error)
+      if (!(error instanceof WorkspaceAuthError)) {
+        console.error('Erro ao conectar Google Workspace:', error)
+      }
       showToast(error instanceof Error ? error.message : firebaseErrorMessage(error))
     }
   }
@@ -684,23 +686,25 @@ export function initializeWorkspace(
           <div class="workspace-card-head">
             <div>
               <span class="section-kicker">CONEXÃO GOOGLE DRIVE</span>
-              <h2>Sua conta Google Workspace</h2>
+              <h2>Sua conta Google</h2>
             </div>
             <span class="workspace-status-text ${connected ? 'is-connected' : 'is-idle'}">
-              ${connected ? 'Conectado nesta sessão' : 'Desconectado'}
+              ${connected ? 'Conectado nesta aba' : 'Aguardando autorização'}
             </span>
           </div>
-          <p class="workspace-card-desc">O acesso ao Drive, Docs e Sheets fica apenas na memória durante sua sessão ativa. Ao sair ou trocar de conta, o token é apagado.</p>
+          <p class="workspace-card-desc">
+            Quem entra pelo botão <strong>Entrar com Google</strong> já conecta o Drive automaticamente na mesma sessão. Se você entrou com e-mail e senha ou recarregou a página, autorize aqui com 1 clique (a chave fica apenas na memória por segurança).
+          </p>
           <div class="workspace-connect-actions">
             ${renderGoogleSignInButtonHtml(
-              connected ? 'Reconectar / Trocar conta Google' : 'Conectar Google Drive, Docs e Sheets',
+              connected ? 'Atualizar autorização Google' : 'Autorizar meu Google Drive',
               'ws-connect-google',
             )}
             ${connected ? '<button type="button" class="secondary-button" id="ws-refresh-quota">Atualizar espaço</button>' : ''}
           </div>
           ${connected
             ? storageLoading
-              ? '<p class="workspace-muted">Consultando cota do Google Drive...</p>'
+              ? '<p class="workspace-muted">Consultando espaço livre do Google Drive...</p>'
               : storageError
                 ? `<p class="workspace-error">${escapeHtml(storageError)}</p>`
                 : storageInfo
@@ -722,59 +726,62 @@ export function initializeWorkspace(
                         : ''}
                     </div>`
                   : ''
-            : '<p class="workspace-muted">Se preferir, você ainda pode enviar comprovantes usando o Drive compartilhado da administração quando habilitado ao lado.</p>'
+            : '<p class="workspace-muted">Não precisa conectar se preferir enviar comprovantes usando o Drive compartilhado da administração.</p>'
           }
         </article>
 
         <article class="workspace-card">
           <div class="workspace-card-head">
             <div>
-              <span class="section-kicker">FALLBACK DE ARMAZENAMENTO</span>
+              <span class="section-kicker">ARMAZENAMENTO RESERVA</span>
               <h2>Drive compartilhado da administração</h2>
             </div>
             <span class="workspace-status-text ${sharedReady ? 'is-connected' : 'is-idle'}">
-              ${sharedReady ? 'Disponível para a equipe' : 'Aguardando configuração'}
+              ${sharedReady ? 'Ativo para a equipe' : 'Aguardando configuração'}
             </span>
           </div>
           <p class="workspace-card-desc">
-            Quando um motorista não tiver espaço no próprio Google Drive ou não tiver conectado o Drive pessoal, as fotos de comprovante são hospedadas na conta de <strong>${escapeHtml(sharedConfig.ownerName || 'Gabriel (Administração)')}</strong>.
+            Quando um motorista não tiver espaço no próprio Google Drive ou não tiver conectado a conta Google, as fotos de comprovante enviadas nos grupos ou abaixo são guardadas automaticamente no Drive de <strong>${escapeHtml(sharedConfig.ownerName || 'Gabriel (Administração)')}</strong>.
           </p>
           ${sharedConfig.sharedFolderUrl
-            ? `<div class="workspace-inline-links"><a class="secondary-button" href="${escapeHtml(sharedConfig.sharedFolderUrl)}" target="_blank" rel="noopener noreferrer">Abrir pasta compartilhada no Drive</a></div>`
+            ? `<div class="workspace-inline-links"><a class="secondary-button" href="${escapeHtml(sharedConfig.sharedFolderUrl)}" target="_blank" rel="noopener noreferrer">Abrir pasta de comprovantes no Drive</a></div>`
             : ''}
           ${(isAdmin || isDeveloper)
-            ? `<form id="ws-shared-config-form" class="workspace-shared-form">
-                <label class="mention-pin-toggle">
-                  <input type="checkbox" id="ws-shared-enabled" ${sharedConfig.enabled ? 'checked' : ''}>
-                  <span>
-                    <strong>Permitir que motoristas usem este Drive compartilhado como reserva</strong>
-                    <small>Ativado automaticamente quando o motorista estiver sem espaço ou sem Drive pessoal.</small>
-                  </span>
-                </label>
-                <div class="workspace-shared-grid">
-                  <label class="form-field">
-                    <span class="form-field-label">Nome do responsável pelo Drive</span>
-                    <input id="ws-shared-owner" type="text" maxlength="80" value="${escapeHtml(sharedConfig.ownerName)}" placeholder="Ex.: Gabriel (Administração)">
+            ? `<details class="workspace-advanced-details" ${!sharedReady ? 'open' : ''}>
+                <summary>Configurações técnicas do Drive reserva (somente Admin)</summary>
+                <form id="ws-shared-config-form" class="workspace-shared-form">
+                  <label class="mention-pin-toggle">
+                    <input type="checkbox" id="ws-shared-enabled" ${sharedConfig.enabled ? 'checked' : ''}>
+                    <span>
+                      <strong>Permitir que motoristas usem este Drive compartilhado como reserva</strong>
+                      <small>Usado automaticamente quando o motorista estiver sem espaço ou sem Drive conectado.</small>
+                    </span>
                   </label>
-                  <label class="form-field">
-                    <span class="form-field-label">URL do Apps Script (/exec)</span>
-                    <input id="ws-shared-script" type="url" maxlength="500" value="${escapeHtml(sharedConfig.appsScriptUrl)}" placeholder="https://script.google.com/macros/s/.../exec">
-                  </label>
-                  <label class="form-field">
-                    <span class="form-field-label">ID da pasta compartilhada no Drive</span>
-                    <input id="ws-shared-folder-id" type="text" maxlength="200" value="${escapeHtml(sharedConfig.sharedFolderId)}" placeholder="Opcional — usa DRIVE_FOLDER_ID padrão se vazio">
-                  </label>
-                  <label class="form-field">
-                    <span class="form-field-label">Link da pasta compartilhada</span>
-                    <input id="ws-shared-folder-url" type="url" maxlength="500" value="${escapeHtml(sharedConfig.sharedFolderUrl)}" placeholder="https://drive.google.com/drive/folders/...">
-                  </label>
-                </div>
-                <div class="workspace-shared-actions">
-                  ${connected ? '<button type="button" class="secondary-button" id="ws-create-shared-folder">Criar pasta compartilhada no meu Drive</button>' : ''}
-                  <button type="submit" class="primary-button">Salvar configuração</button>
-                </div>
-              </form>`
-            : '<p class="workspace-muted">Apenas administradores podem alterar o destino do Drive compartilhado.</p>'}
+                  <div class="workspace-shared-grid">
+                    <label class="form-field">
+                      <span class="form-field-label">Nome exibido para a equipe</span>
+                      <input id="ws-shared-owner" type="text" maxlength="80" value="${escapeHtml(sharedConfig.ownerName)}" placeholder="Ex.: Gabriel (Administração)">
+                    </label>
+                    <label class="form-field">
+                      <span class="form-field-label">URL do Apps Script (/exec)</span>
+                      <input id="ws-shared-script" type="url" maxlength="500" value="${escapeHtml(sharedConfig.appsScriptUrl)}" placeholder="https://script.google.com/macros/s/.../exec">
+                    </label>
+                    <label class="form-field">
+                      <span class="form-field-label">ID da pasta no Google Drive</span>
+                      <input id="ws-shared-folder-id" type="text" maxlength="200" value="${escapeHtml(sharedConfig.sharedFolderId)}" placeholder="Opcional — usa a pasta padrão do script se vazio">
+                    </label>
+                    <label class="form-field">
+                      <span class="form-field-label">Link da pasta compartilhada</span>
+                      <input id="ws-shared-folder-url" type="url" maxlength="500" value="${escapeHtml(sharedConfig.sharedFolderUrl)}" placeholder="https://drive.google.com/drive/folders/...">
+                    </label>
+                  </div>
+                  <div class="workspace-shared-actions">
+                    ${connected ? '<button type="button" class="secondary-button" id="ws-create-shared-folder">Criar pasta no meu Drive</button>' : ''}
+                    <button type="submit" class="primary-button">Salvar configuração</button>
+                  </div>
+                </form>
+              </details>`
+            : '<p class="workspace-muted">Esta área é automática para motoristas — basta enviar sua foto de comprovante abaixo ou direto nos grupos.</p>'}
         </article>
       </section>
 
@@ -873,15 +880,16 @@ export function initializeWorkspace(
         <article class="workspace-card">
           <div class="workspace-card-head">
             <div>
-              <span class="section-kicker">GOOGLE DOCS</span>
+              <span class="section-kicker">GOOGLE DOCS (OPCIONAL)</span>
               <h2>Documentos e Relatórios</h2>
             </div>
             <button type="button" class="secondary-button" id="ws-docs-list-btn" ${connected ? '' : 'disabled'}>
               ${docsLoading ? 'Carregando...' : 'Atualizar lista'}
             </button>
           </div>
+          <p class="workspace-card-desc">Ferramenta opcional para transformar escalas, viagens concluídas e comprovantes em relatórios no Google Docs (só salva algo quando você confirmar).</p>
           ${!connected
-            ? '<p class="workspace-muted">Conecte sua conta Google acima para listar, visualizar, criar ou atualizar documentos no Google Docs.</p>'
+            ? '<p class="workspace-muted">Conecte sua conta Google acima somente se quiser listar, visualizar ou gerar documentos no Google Docs.</p>'
             : `
               <div class="workspace-subpanel">
                 <span class="section-kicker">CRIAR NOVO GOOGLE DOC</span>
@@ -933,15 +941,16 @@ export function initializeWorkspace(
         <article class="workspace-card">
           <div class="workspace-card-head">
             <div>
-              <span class="section-kicker">GOOGLE SHEETS</span>
+              <span class="section-kicker">GOOGLE SHEETS (OPCIONAL)</span>
               <h2>Planilhas de Controle</h2>
             </div>
             <button type="button" class="secondary-button" id="ws-sheets-list-btn" ${connected ? '' : 'disabled'}>
               ${sheetsLoading ? 'Carregando...' : 'Atualizar lista'}
             </button>
           </div>
+          <p class="workspace-card-desc">Ferramenta opcional para organizar escalas, viagens concluídas e links das fotos em uma planilha do Google Sheets.</p>
           ${!connected
-            ? '<p class="workspace-muted">Conecte sua conta Google acima para listar planilhas, ler abas reais e exportar escalas, viagens e comprovantes para o Google Sheets.</p>'
+            ? '<p class="workspace-muted">Conecte sua conta Google acima somente se quiser abrir ou exportar dados para o Google Sheets.</p>'
             : `
               <div class="workspace-subpanel">
                 <span class="section-kicker">NOVA PLANILHA DE CONTROLE</span>

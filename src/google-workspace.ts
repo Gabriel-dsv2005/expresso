@@ -146,19 +146,37 @@ export function getWorkspaceAccessToken(): string {
   return cachedAccessToken!
 }
 
-export function buildWorkspaceGoogleProvider(promptMode: 'consent' | 'select' = 'consent') {
+export function buildWorkspaceGoogleProvider(
+  promptMode: 'consent' | 'select' | 'reauth' = 'consent',
+  loginHint?: string | null,
+) {
   const provider = new GoogleAuthProvider()
   for (const scope of WORKSPACE_SCOPES) {
     provider.addScope(scope)
   }
-  provider.setCustomParameters({
-    prompt: promptMode === 'consent' ? 'consent select_account' : 'select_account',
-  })
+  const params: Record<string, string> = {
+    prompt:
+      promptMode === 'reauth'
+        ? 'consent'
+        : promptMode === 'consent'
+          ? 'consent select_account'
+          : 'select_account',
+  }
+  if (loginHint) {
+    params.login_hint = loginHint
+  }
+  provider.setCustomParameters(params)
   return provider
 }
 
 function userHasGoogleProvider(user: User): boolean {
   return Array.isArray(user.providerData) && user.providerData.some((item) => item?.providerId === 'google.com')
+}
+
+function authErrorCode(error: unknown): string {
+  return typeof error === 'object' && error && 'code' in error
+    ? String((error as { code: unknown }).code)
+    : ''
 }
 
 export async function connectGoogleWorkspace(): Promise<{ user: User; token: string | null }> {
@@ -168,34 +186,52 @@ export async function connectGoogleWorkspace(): Promise<{ user: User; token: str
     )
   }
 
-  const provider = buildWorkspaceGoogleProvider('consent')
   const currentUser = firebaseAuth.currentUser
-
   let result: Awaited<ReturnType<typeof signInWithPopup>>
-  if (currentUser && !currentUser.isAnonymous) {
-    if (userHasGoogleProvider(currentUser)) {
-      result = await reauthenticateWithPopup(currentUser, provider)
-    } else {
-      try {
-        result = await linkWithPopup(currentUser, provider)
-      } catch (err) {
-        const code = typeof err === 'object' && err && 'code' in err ? String((err as { code: unknown }).code) : ''
-        if (code === 'auth/provider-already-linked') {
-          result = await reauthenticateWithPopup(currentUser, provider)
-        } else if (code === 'auth/credential-already-in-use') {
-          result = await signInWithPopup(firebaseAuth, provider)
-        } else {
-          throw err
+
+  try {
+    if (currentUser && !currentUser.isAnonymous) {
+      if (userHasGoogleProvider(currentUser)) {
+        const provider = buildWorkspaceGoogleProvider('reauth', currentUser.email)
+        result = await reauthenticateWithPopup(currentUser, provider)
+      } else {
+        const provider = buildWorkspaceGoogleProvider('consent', currentUser.email)
+        try {
+          result = await linkWithPopup(currentUser, provider)
+        } catch (err) {
+          const code = authErrorCode(err)
+          if (code === 'auth/provider-already-linked') {
+            result = await reauthenticateWithPopup(currentUser, buildWorkspaceGoogleProvider('reauth', currentUser.email))
+          } else if (code === 'auth/credential-already-in-use') {
+            result = await signInWithPopup(firebaseAuth, buildWorkspaceGoogleProvider('select'))
+          } else {
+            throw err
+          }
         }
       }
+    } else {
+      result = await signInWithPopup(firebaseAuth, buildWorkspaceGoogleProvider('select'))
     }
-  } else {
-    result = await signInWithPopup(firebaseAuth, provider)
+  } catch (err) {
+    const code = authErrorCode(err)
+    if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+      throw new WorkspaceAuthError('Janela do Google fechada antes de concluir. Tente novamente quando quiser.')
+    }
+    if (code === 'auth/user-mismatch') {
+      const expected = currentUser?.email ? ` (${currentUser.email})` : ''
+      throw new WorkspaceAuthError(
+        `Você selecionou outra conta Google diferente da sua sessão atual${expected}. Selecione a mesma conta ou saia e entre com a conta desejada.`,
+      )
+    }
+    if (code === 'auth/popup-blocked') {
+      throw new WorkspaceAuthError('O navegador bloqueou o popup do Google. Libere popups para este site e tente novamente.')
+    }
+    throw err
   }
 
   const token = captureGoogleCredentialToken(result, result.user.uid)
   if (!token) {
-    throw new WorkspaceAuthError('Não foi possível obter o token de acesso do Google Workspace. Tente conectar novamente.')
+    throw new WorkspaceAuthError('Não foi possível obter a permissão do Google Workspace. Tente conectar novamente.')
   }
   return { user: result.user, token }
 }

@@ -52,6 +52,8 @@ import { initializeVisualPro } from './visual-pro'
 import { initializePrivacySupport } from './privacy-support'
 import { initializeWorkspace, type ProofHostingPreference } from './workspace-ui'
 import {
+  buildWorkspaceGoogleProvider,
+  captureGoogleCredentialToken,
   clearGoogleWorkspaceToken,
   confirmWorkspaceAction,
   deletePersonalDriveFile,
@@ -62,7 +64,6 @@ import { prefixCompanies, prefixEntries, type PrefixEntry } from './prefix-direc
 import { normalizeSearch } from './search'
 import { isDeveloperAccount } from './roles'
 import {
-  GoogleAuthProvider,
   addDoc,
   collection,
   createUserWithEmailAndPassword,
@@ -3413,7 +3414,9 @@ document.querySelector<HTMLButtonElement>('#google-signin')!.addEventListener('c
   const button = event.currentTarget as HTMLButtonElement
   button.disabled = true
   setAuthError('')
-  void signInWithPopup(firebaseAuth, new GoogleAuthProvider()).catch((error: unknown) => {
+  void signInWithPopup(firebaseAuth, buildWorkspaceGoogleProvider('select')).then((result) => {
+    captureGoogleCredentialToken(result, result.user.uid)
+  }).catch((error: unknown) => {
     console.error('Não foi possível entrar com Google.', error)
     setAuthError(firebaseErrorMessage(error))
   }).finally(() => {
