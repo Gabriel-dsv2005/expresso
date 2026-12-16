@@ -38,6 +38,19 @@ export class DriveQuotaInsufficientError extends Error {
   }
 }
 
+export class DriveApiDisabledError extends Error {
+  readonly projectNumber: string
+  readonly enableUrl: string
+
+  constructor(projectNumber: string, enableUrl: string) {
+    const projectLabel = projectNumber ? ` (projeto ${projectNumber})` : ''
+    super(`A Google Drive API ainda não foi ativada neste projeto Google Cloud${projectLabel}.`)
+    this.name = 'DriveApiDisabledError'
+    this.projectNumber = projectNumber
+    this.enableUrl = enableUrl
+  }
+}
+
 export type DriveStorageInfo = {
   userDisplayName: string
   emailAddress: string
@@ -317,7 +330,12 @@ async function googleApiFetch(url: string, init: RequestInit = {}): Promise<Resp
   return response
 }
 
-async function parseGoogleErrorMessage(response: Response): Promise<{ message: string; reason: string }> {
+async function parseGoogleErrorMessage(response: Response): Promise<{
+  message: string
+  reason: string
+  disabledProjectNumber?: string
+  enableApiUrl?: string
+}> {
   try {
     const json = (await response.json()) as {
       error?: {
@@ -327,9 +345,32 @@ async function parseGoogleErrorMessage(response: Response): Promise<{ message: s
     }
     const reason = json.error?.errors?.[0]?.reason ?? ''
     const message = json.error?.message || `Erro HTTP ${response.status}`
-    return { message, reason }
+    const disabledMatch = message.match(/has not been used in project (\d+)|disabled.*project[= ](\d+)/i)
+    const urlMatch = message.match(/https:\/\/console\.[^\s)]+/i)
+    const isApiDisabled =
+      reason === 'accessNotConfigured' ||
+      reason === 'API_KEY_SERVICE_BLOCKED' ||
+      Boolean(disabledMatch) ||
+      /drive\.googleapis\.com/i.test(message) && /disabled|not been used/i.test(message)
+    const disabledProjectNumber = disabledMatch?.[1] || disabledMatch?.[2] || ''
+    const enableApiUrl = isApiDisabled
+      ? (urlMatch?.[0] || (disabledProjectNumber
+        ? `https://console.cloud.google.com/apis/library/drive.googleapis.com?project=${disabledProjectNumber}`
+        : 'https://console.cloud.google.com/apis/library/drive.googleapis.com'))
+      : undefined
+    return {
+      message,
+      reason,
+      ...(isApiDisabled ? { disabledProjectNumber, enableApiUrl } : {}),
+    }
   } catch {
     return { message: `Erro HTTP ${response.status}`, reason: '' }
+  }
+}
+
+function throwIfDriveApiDisabled(err: { enableApiUrl?: string; disabledProjectNumber?: string }) {
+  if (err.enableApiUrl) {
+    throw new DriveApiDisabledError(err.disabledProjectNumber ?? '', err.enableApiUrl)
   }
 }
 
@@ -339,6 +380,7 @@ export async function getDriveStorageInfo(): Promise<DriveStorageInfo> {
   )
   if (!response.ok) {
     const err = await parseGoogleErrorMessage(response)
+    throwIfDriveApiDisabled(err)
     throw new Error(`Não foi possível consultar o espaço do Google Drive: ${err.message}`)
   }
 
@@ -373,6 +415,7 @@ export async function findOrCreateFolder(folderName: string): Promise<{ id: stri
   )
   if (!searchRes.ok) {
     const err = await parseGoogleErrorMessage(searchRes)
+    throwIfDriveApiDisabled(err)
     throw new Error(`Erro ao buscar pasta no Google Drive: ${err.message}`)
   }
   const searchJson = (await searchRes.json()) as {
@@ -399,6 +442,7 @@ export async function findOrCreateFolder(folderName: string): Promise<{ id: stri
   )
   if (!createRes.ok) {
     const err = await parseGoogleErrorMessage(createRes)
+    throwIfDriveApiDisabled(err)
     if (err.reason === 'storageQuotaExceeded') {
       throw new DriveQuotaInsufficientError('Sem espaço disponível no seu Google Drive.')
     }
@@ -426,6 +470,7 @@ export async function makeFileReadableByLink(fileId: string): Promise<void> {
   )
   if (!res.ok) {
     const err = await parseGoogleErrorMessage(res)
+    throwIfDriveApiDisabled(err)
     throw new Error(`Arquivo salvo, mas não foi possível compartilhar o link: ${err.message}`)
   }
 }
@@ -458,7 +503,11 @@ export async function uploadProofToPersonalDrive(
       throw new DriveQuotaInsufficientError('Espaço insuficiente no seu Google Drive pessoal.')
     }
   } catch (err) {
-    if (err instanceof DriveQuotaInsufficientError || err instanceof WorkspaceAuthError) {
+    if (
+      err instanceof DriveQuotaInsufficientError ||
+      err instanceof DriveApiDisabledError ||
+      err instanceof WorkspaceAuthError
+    ) {
       throw err
     }
     // Continue upload attempt even if storageQuota precheck wasn't available under drive.file
@@ -507,6 +556,7 @@ export async function uploadProofToPersonalDrive(
 
   if (!uploadRes.ok) {
     const err = await parseGoogleErrorMessage(uploadRes)
+    throwIfDriveApiDisabled(err)
     if (err.reason === 'storageQuotaExceeded') {
       throw new DriveQuotaInsufficientError('Seu Google Drive atingiu o limite de armazenamento.')
     }

@@ -3316,13 +3316,16 @@ body[data-pro-theme]:not([data-pro-theme="padrao"]) .admin-mention-badge {
 }
 .workspace-warning {
   margin: 8px 0 0;
-  padding: 9px 12px;
+  padding: 11px 13px;
   border: 1px solid #e6cb8e;
   border-radius: 8px;
   background: #fdf6e4;
   color: #785314;
   font-size: 12.8px;
   line-height: 1.45;
+}
+.workspace-warning-copy {
+  margin: 6px 0 10px;
 }
 
 .drive-quota-box {
@@ -4216,6 +4219,19 @@ body[data-pro-theme]:not([data-pro-theme="padrao"]) .checkin-badge.stage-photo-c
   background: var(--accent-soft);
   color: var(--accent);
 }
+
+body.dark-mode .workspace-warning {
+  border-color: #6b5323;
+  background: #272011;
+  color: #f3d79b;
+}
+
+body[data-pro-theme]:not([data-pro-theme="padrao"]) .workspace-warning {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--text-main);
+}
+
 
 
 

@@ -1,4 +1,5 @@
 import {
+  DriveApiDisabledError,
   DriveQuotaInsufficientError,
   WorkspaceAuthError,
   confirmWorkspaceAction,
@@ -86,6 +87,7 @@ export function initializeWorkspace(
   let storageInfo: DriveStorageInfo | null = null
   let storageLoading = false
   let storageError = ''
+  let disabledApiInfo: { projectNumber: string; enableUrl: string } | null = null
 
   let unsubProofs: (() => void) | null = null
   let unsubConfig: (() => void) | null = null
@@ -228,16 +230,26 @@ export function initializeWorkspace(
   async function refreshDriveQuota() {
     if (!hasGoogleWorkspaceToken(currentUser?.uid)) {
       storageInfo = null
+      storageError = ''
       renderDevDrivePanel()
       return
     }
     storageLoading = true
     storageError = ''
+    disabledApiInfo = null
     renderDevDrivePanel()
     try {
       storageInfo = await getDriveStorageInfo()
     } catch (error) {
-      storageError = error instanceof Error ? error.message : 'Erro ao ler espaço do Google Drive.'
+      if (error instanceof DriveApiDisabledError) {
+        disabledApiInfo = {
+          projectNumber: error.projectNumber,
+          enableUrl: error.enableUrl,
+        }
+        storageError = error.message
+      } else {
+        storageError = error instanceof Error ? error.message : 'Erro ao ler espaço do Google Drive.'
+      }
       storageInfo = null
     } finally {
       storageLoading = false
@@ -248,9 +260,15 @@ export function initializeWorkspace(
   async function connectPersonalDrive(): Promise<boolean> {
     try {
       await connectGoogleWorkspace()
-      showToast('Google Drive autorizado com sucesso para esta sessão!')
       await refreshDriveQuota()
       callbacks.onTokenStateChange?.()
+      if (disabledApiInfo && isDeveloper) {
+        showToast('Conta autorizada, mas falta ativar a Google Drive API em Painel administrativo → Drive (Dev).')
+      } else if (disabledApiInfo) {
+        showToast('Conta autorizada, mas o desenvolvedor ainda precisa ativar a Google Drive API no projeto.')
+      } else {
+        showToast('Google Drive autorizado com sucesso para esta sessão!')
+      }
       return hasGoogleWorkspaceToken(currentUser?.uid)
     } catch (error) {
       if (!(error instanceof WorkspaceAuthError)) {
@@ -425,6 +443,23 @@ export function initializeWorkspace(
           hostOwnerName: result.ownerName || currentProfile.displayName,
         }
       } catch (error) {
+        if (error instanceof DriveApiDisabledError) {
+          disabledApiInfo = {
+            projectNumber: error.projectNumber,
+            enableUrl: error.enableUrl,
+          }
+          renderDevDrivePanel()
+          if (preferred === 'auto' && sharedAvailable) {
+            return useSharedDrive(
+              `A Google Drive API do projeto ainda não foi ativada. Deseja enviar a foto pelo Drive reserva de ${ownerLabel}?`,
+            )
+          }
+          throw new Error(
+            isDeveloper
+              ? `A Google Drive API ainda não está ativada no projeto (${error.projectNumber || 'Firebase'}). Abra Painel administrativo → Drive (Dev) para ativar em 1 clique ou configure o Drive reserva.`
+              : 'O envio direto pelo Google Drive ainda não foi ativado pelo desenvolvedor. Você pode registrar a saída sem foto por enquanto.',
+          )
+        }
         if (error instanceof DriveQuotaInsufficientError && preferred === 'auto' && sharedAvailable) {
           return useSharedDrive(
             `Seu Google Drive está sem espaço suficiente para esta foto. Deseja hospedá-la automaticamente no Drive compartilhado de ${ownerLabel}?`,
@@ -557,6 +592,14 @@ export function initializeWorkspace(
           ${connected
             ? storageLoading
               ? '<p class="workspace-muted">Consultando espaço livre do Google Drive...</p>'
+              : disabledApiInfo
+                ? `<div class="workspace-warning">
+                    <strong>Google Drive API desativada no projeto ${escapeHtml(disabledApiInfo.projectNumber || 'Firebase')}</strong>
+                    <p class="workspace-warning-copy">Para permitir envios diretos pelo Google Drive dos motoristas, ative a biblioteca <code>drive.googleapis.com</code> neste projeto do Google Cloud (leva alguns segundos).</p>
+                    <div class="workspace-inline-links">
+                      <a class="secondary-button" href="${escapeHtml(disabledApiInfo.enableUrl)}" target="_blank" rel="noopener noreferrer">Ativar Google Drive API →</a>
+                    </div>
+                  </div>`
               : storageError
                 ? `<p class="workspace-muted">${escapeHtml(storageError)}</p>`
                 : storageInfo
@@ -575,7 +618,15 @@ export function initializeWorkspace(
                       </div>
                     </div>`
                   : ''
-            : '<p class="workspace-muted">Conecte sua conta Google se quiser criar uma pasta compartilhada diretamente pelo painel.</p>'
+            : disabledApiInfo
+              ? `<div class="workspace-warning">
+                  <strong>Google Drive API desativada no projeto ${escapeHtml(disabledApiInfo.projectNumber || 'Firebase')}</strong>
+                  <p class="workspace-warning-copy">Ative <code>drive.googleapis.com</code> no Google Cloud Console para liberar o envio direto pelo Drive.</p>
+                  <div class="workspace-inline-links">
+                    <a class="secondary-button" href="${escapeHtml(disabledApiInfo.enableUrl)}" target="_blank" rel="noopener noreferrer">Ativar Google Drive API →</a>
+                  </div>
+                </div>`
+              : '<p class="workspace-muted">Conecte sua conta Google se quiser criar uma pasta compartilhada diretamente pelo painel.</p>'
           }
         </article>
 
