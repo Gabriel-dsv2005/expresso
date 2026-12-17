@@ -17,6 +17,42 @@ export const MIME_GOOGLE_FOLDER = 'application/vnd.google-apps.folder'
 const DEFAULT_PROOF_FOLDER_NAME = 'Expresso Horizonte - Comprovantes'
 const DEFAULT_SHARED_FOLDER_NAME = 'Expresso Horizonte - Comprovantes Compartilhados'
 
+export function extractDriveFileId(url: string, explicitFileId?: string): string {
+  const direct = (explicitFileId ?? '').trim()
+  if (/^[\w-]{10,}$/.test(direct)) return direct
+  const raw = (url ?? '').trim()
+  if (!raw) return ''
+  const pathMatch =
+    raw.match(/\/file\/d\/([\w-]{10,})/) ||
+    raw.match(/googleusercontent\.com\/d\/([\w-]{10,})/) ||
+    raw.match(/[?&]id=([\w-]{10,})/)
+  return pathMatch?.[1] ?? ''
+}
+
+export function getDriveImageCandidates(url: string, explicitFileId?: string, width = 900): string[] {
+  const fileId = extractDriveFileId(url, explicitFileId)
+  const raw = (url ?? '').trim()
+  const candidates: string[] = []
+  if (fileId) {
+    const encodedId = encodeURIComponent(fileId)
+    candidates.push(`https://drive.google.com/thumbnail?id=${encodedId}&sz=w${width}`)
+    candidates.push(`https://lh3.googleusercontent.com/d/${encodedId}=w${width}`)
+  }
+  if (raw && !candidates.includes(raw) && !/drive\.google\.com\/uc\?/i.test(raw)) {
+    candidates.push(raw)
+  }
+  return candidates
+}
+
+export function getDrivePreviewThumbnailUrl(url: string, explicitFileId?: string, width = 900): string {
+  return getDriveImageCandidates(url, explicitFileId, width)[0] || url
+}
+
+export function getDriveEmbedPreviewUrl(url: string, explicitFileId?: string): string | null {
+  const fileId = extractDriveFileId(url, explicitFileId)
+  return fileId ? `https://drive.google.com/file/d/${encodeURIComponent(fileId)}/preview` : null
+}
+
 // Token kept strictly in memory only — never written to localStorage or sessionStorage.
 let cachedAccessToken: string | null = null
 let cachedTokenUid: string | null = null
@@ -572,7 +608,7 @@ export async function uploadProofToPersonalDrive(
 
   return {
     fileId: uploaded.id,
-    imageUrl: `https://drive.google.com/uc?export=view&id=${encodeURIComponent(uploaded.id)}`,
+    imageUrl: getDrivePreviewThumbnailUrl('', uploaded.id, 1600),
     webViewLink: uploaded.webViewLink || `https://drive.google.com/file/d/${uploaded.id}/view`,
     ownerName,
   }

@@ -59,6 +59,8 @@ import {
   confirmWorkspaceAction,
   deletePersonalDriveFile,
   formatBytes,
+  getDriveImageCandidates,
+  getDrivePreviewThumbnailUrl,
   hasGoogleWorkspaceToken,
 } from './google-workspace'
 import { prefixCompanies, prefixEntries, type PrefixEntry } from './prefix-directory'
@@ -1216,7 +1218,7 @@ function renderMessageCardHtml(message: ChatMessage): string {
   const photoHtml = message.photoUrl
     ? `<div class="chat-proof-card">
         <button type="button" class="chat-proof-img-btn" data-open-chat-photo="${escapeHtml(message.id)}">
-          <img src="${escapeHtml(message.photoUrl)}" alt="Foto de comprovante" loading="lazy">
+          ${renderPreviewImageTag(message.photoUrl, message.photoFileId, 'Foto de comprovante', 800)}
         </button>
         <div class="chat-proof-caption">
           <span>${message.proofRoute ? `Linha ${escapeHtml(message.proofRoute)}` : 'Comprovante'}${message.proofPrefix ? ` · Carro ${escapeHtml(message.proofPrefix)}` : ''}</span>
@@ -1408,6 +1410,18 @@ function collectTripPhotos(
   return [...byKey.values()]
 }
 
+function renderPreviewImageTag(
+  url: string,
+  fileId: string | undefined,
+  alt: string,
+  width = 900,
+): string {
+  const candidates = getDriveImageCandidates(url, fileId, width)
+  const primary = candidates[0] || url
+  const fallbacks = candidates.slice(1)
+  return `<img src="${escapeHtml(primary)}" alt="${escapeHtml(alt)}" loading="lazy" referrerpolicy="no-referrer" data-drive-preview-img="1" data-drive-fallbacks="${escapeHtml(fallbacks.join('|'))}">`
+}
+
 function renderTripProofsStripHtml(
   photos: TripPhotoAttachment[],
   route: string,
@@ -1428,17 +1442,19 @@ function renderTripProofsStripHtml(
           const extUrl = photo.fileId
             ? `https://drive.google.com/file/d/${encodeURIComponent(photo.fileId)}/view`
             : photo.imageUrl
+          const previewUrl = getDrivePreviewThumbnailUrl(photo.imageUrl, photo.fileId, 1600)
           return `
             <article class="trip-proof-thumb-card">
               <button
                 type="button"
                 class="trip-proof-thumb-btn"
-                data-open-lightbox-url="${escapeHtml(photo.imageUrl)}"
+                data-open-lightbox-url="${escapeHtml(previewUrl)}"
+                data-open-lightbox-file-id="${escapeHtml(photo.fileId || '')}"
                 data-open-lightbox-title="${escapeHtml(title)}"
                 data-open-lightbox-meta="${escapeHtml(`${driverName} · ${hostLabel}`)}"
                 data-open-lightbox-ext="${escapeHtml(extUrl)}"
               >
-                <img src="${escapeHtml(photo.imageUrl)}" alt="${escapeHtml(title)}" loading="lazy">
+                ${renderPreviewImageTag(photo.imageUrl, photo.fileId, title, 700)}
               </button>
               <div class="trip-proof-thumb-meta">
                 <strong>${escapeHtml(title)}</strong>
@@ -1497,7 +1513,7 @@ function renderCompletedTripCard(trip: CompletedTrip, options: { showDriver: boo
           <div class="admin-journey-badges">
             <span class="checkin-badge ${escapeHtml(checkIn.status)}">Saiu ${escapeHtml(checkIn.actualTime)} · ${escapeHtml(formatPunctualityLabel(checkIn.status, checkIn.diffMinutes))}</span>
             ${checkIn.photo?.imageUrl
-              ? `<button type="button" class="stage-photo-chip" data-open-lightbox-url="${escapeHtml(checkIn.photo.imageUrl)}" data-open-lightbox-title="${escapeHtml(`${trip.route} · ${journey.time} ${journey.note}`)}" data-open-lightbox-meta="${escapeHtml(`${trip.driverName} · Saída às ${checkIn.actualTime}`)}" data-open-lightbox-ext="${escapeHtml(stageExt)}">📷 Ver foto</button>`
+              ? `<button type="button" class="stage-photo-chip" data-open-lightbox-url="${escapeHtml(getDrivePreviewThumbnailUrl(checkIn.photo.imageUrl, checkIn.photo.fileId, 1600))}" data-open-lightbox-file-id="${escapeHtml(checkIn.photo.fileId || '')}" data-open-lightbox-title="${escapeHtml(`${trip.route} · ${journey.time} ${journey.note}`)}" data-open-lightbox-meta="${escapeHtml(`${trip.driverName} · Saída às ${checkIn.actualTime}`)}" data-open-lightbox-ext="${escapeHtml(stageExt)}">📷 Ver foto</button>`
               : ''}
           </div>
           ${checkIn.justification ? `<p class="admin-journey-justification"><strong>Justificativa:</strong> ${escapeHtml(checkIn.justification)}</p>` : ''}
@@ -1649,18 +1665,20 @@ function renderAdminSchedules() {
       const extUrl = proof.driveFileId
         ? `https://drive.google.com/file/d/${encodeURIComponent(proof.driveFileId)}/view`
         : proof.imageUrl
+      const previewUrl = getDrivePreviewThumbnailUrl(proof.imageUrl, proof.driveFileId, 1600)
       const title = proof.route ? `Linha ${proof.route}${proof.prefix ? ` · Carro ${proof.prefix}` : ''}` : 'Comprovante de viagem'
       return `
         <article class="proof-card">
           <button
             type="button"
             class="proof-thumb-btn"
-            data-open-lightbox-url="${escapeHtml(proof.imageUrl)}"
+            data-open-lightbox-url="${escapeHtml(previewUrl)}"
+            data-open-lightbox-file-id="${escapeHtml(proof.driveFileId || '')}"
             data-open-lightbox-title="${escapeHtml(title)}"
             data-open-lightbox-meta="${escapeHtml(`${proof.driverName}${proof.caption ? ` — ${proof.caption}` : ''}`)}"
             data-open-lightbox-ext="${escapeHtml(extUrl)}"
           >
-            <img src="${escapeHtml(proof.imageUrl)}" alt="Comprovante ${escapeHtml(proof.route || proof.driverName)}" loading="lazy">
+            ${renderPreviewImageTag(proof.imageUrl, proof.driveFileId, `Comprovante ${proof.route || proof.driverName}`, 700)}
           </button>
           <div class="proof-card-body">
             <div class="proof-card-meta">
@@ -1768,7 +1786,7 @@ function renderAdminSchedules() {
             <div class="admin-journey-badges">
               <span class="checkin-badge ${escapeHtml(checkIn.status)}">Saiu ${escapeHtml(checkIn.actualTime)} · ${escapeHtml(formatPunctualityLabel(checkIn.status, checkIn.diffMinutes))}</span>
               ${checkIn.photo?.imageUrl
-                ? `<button type="button" class="stage-photo-chip" data-open-lightbox-url="${escapeHtml(checkIn.photo.imageUrl)}" data-open-lightbox-title="${escapeHtml(`${schedule.route} · ${journey.time} ${journey.note}`)}" data-open-lightbox-meta="${escapeHtml(`${schedule.assignedName || 'Motorista'} · Saída às ${checkIn.actualTime}`)}" data-open-lightbox-ext="${escapeHtml(extUrl)}">📷 Ver foto</button>`
+                ? `<button type="button" class="stage-photo-chip" data-open-lightbox-url="${escapeHtml(getDrivePreviewThumbnailUrl(checkIn.photo.imageUrl, checkIn.photo.fileId, 1600))}" data-open-lightbox-file-id="${escapeHtml(checkIn.photo.fileId || '')}" data-open-lightbox-title="${escapeHtml(`${schedule.route} · ${journey.time} ${journey.note}`)}" data-open-lightbox-meta="${escapeHtml(`${schedule.assignedName || 'Motorista'} · Saída às ${checkIn.actualTime}`)}" data-open-lightbox-ext="${escapeHtml(extUrl)}">📷 Ver foto</button>`
                 : ''}
             </div>
             ${checkIn.justification ? `<p class="admin-journey-justification"><strong>Justificativa:</strong> ${escapeHtml(checkIn.justification)}</p>` : ''}
@@ -2560,7 +2578,7 @@ function render() {
                   ? `<div class="journey-checkin-actions">
                       <span class="checkin-badge ${escapeHtml(checkIn.status)}">Saiu ${escapeHtml(checkIn.actualTime)} · ${escapeHtml(formatPunctualityLabel(checkIn.status, checkIn.diffMinutes))}</span>
                       ${checkIn.photo?.imageUrl
-                        ? `<button type="button" class="stage-photo-chip" data-open-lightbox-url="${escapeHtml(checkIn.photo.imageUrl)}" data-open-lightbox-title="${escapeHtml(`${schedule.route} · ${journey.time} ${journey.note}`)}" data-open-lightbox-meta="${escapeHtml(`${currentProfile?.displayName || 'Motorista'} · Saída às ${checkIn.actualTime}`)}" data-open-lightbox-ext="${escapeHtml(stageExt)}">📷 Ver foto</button>`
+                        ? `<button type="button" class="stage-photo-chip" data-open-lightbox-url="${escapeHtml(getDrivePreviewThumbnailUrl(checkIn.photo.imageUrl, checkIn.photo.fileId, 1600))}" data-open-lightbox-file-id="${escapeHtml(checkIn.photo.fileId || '')}" data-open-lightbox-title="${escapeHtml(`${schedule.route} · ${journey.time} ${journey.note}`)}" data-open-lightbox-meta="${escapeHtml(`${currentProfile?.displayName || 'Motorista'} · Saída às ${checkIn.actualTime}`)}" data-open-lightbox-ext="${escapeHtml(stageExt)}">📷 Ver foto</button>`
                         : ''}
                       <button type="button" class="checkin-edit-button" data-checkin-schedule="${escapeHtml(schedule.id)}" data-checkin-index="${index}">Editar</button>
                     </div>`
@@ -2897,6 +2915,7 @@ scheduleList.addEventListener('click', (event) => {
   if (lightboxBtn?.dataset.openLightboxUrl) {
     workspaceUi.openPhotoLightbox({
       imageUrl: lightboxBtn.dataset.openLightboxUrl,
+      fileId: lightboxBtn.dataset.openLightboxFileId,
       title: lightboxBtn.dataset.openLightboxTitle || 'Comprovante da viagem',
       meta: lightboxBtn.dataset.openLightboxMeta || '',
       externalUrl: lightboxBtn.dataset.openLightboxExt || lightboxBtn.dataset.openLightboxUrl,
@@ -3079,16 +3098,18 @@ function renderReportExistingPhotos(schedule: Schedule) {
     const extUrl = photo.fileId
       ? `https://drive.google.com/file/d/${encodeURIComponent(photo.fileId)}/view`
       : photo.imageUrl
+    const previewUrl = getDrivePreviewThumbnailUrl(photo.imageUrl, photo.fileId, 1600)
     return `
       <button
         type="button"
         class="report-existing-photo-chip"
-        data-open-lightbox-url="${escapeHtml(photo.imageUrl)}"
+        data-open-lightbox-url="${escapeHtml(previewUrl)}"
+        data-open-lightbox-file-id="${escapeHtml(photo.fileId || '')}"
         data-open-lightbox-title="${escapeHtml(`${schedule.route} · ${label}`)}"
         data-open-lightbox-meta="${escapeHtml(`${currentProfile?.displayName || schedule.assignedName || 'Motorista'}`)}"
         data-open-lightbox-ext="${escapeHtml(extUrl)}"
       >
-        <img src="${escapeHtml(photo.imageUrl)}" alt="${escapeHtml(label)}" loading="lazy">
+        ${renderPreviewImageTag(photo.imageUrl, photo.fileId, label, 240)}
         <span>${escapeHtml(label)}</span>
       </button>`
   }).join('')
@@ -3151,7 +3172,7 @@ function openReportDialog(schedule: Schedule) {
       </div>
       <div class="admin-journey-badges">
         ${checkIn?.photo?.imageUrl
-          ? `<button type="button" class="stage-photo-chip" data-open-lightbox-url="${escapeHtml(checkIn.photo.imageUrl)}" data-open-lightbox-title="${escapeHtml(`${schedule.route} · ${journey.time} ${journey.note}`)}" data-open-lightbox-meta="${escapeHtml(`${currentProfile?.displayName || 'Motorista'} · Saída às ${checkIn.actualTime}`)}" data-open-lightbox-ext="${escapeHtml(extUrl)}">📷 Foto</button>`
+          ? `<button type="button" class="stage-photo-chip" data-open-lightbox-url="${escapeHtml(getDrivePreviewThumbnailUrl(checkIn.photo.imageUrl, checkIn.photo.fileId, 1600))}" data-open-lightbox-file-id="${escapeHtml(checkIn.photo.fileId || '')}" data-open-lightbox-title="${escapeHtml(`${schedule.route} · ${journey.time} ${journey.note}`)}" data-open-lightbox-meta="${escapeHtml(`${currentProfile?.displayName || 'Motorista'} · Saída às ${checkIn.actualTime}`)}" data-open-lightbox-ext="${escapeHtml(extUrl)}">📷 Foto</button>`
           : ''}
         ${checkIn
           ? `<span class="checkin-badge ${escapeHtml(checkIn.status)}">Saiu ${escapeHtml(checkIn.actualTime)} · ${escapeHtml(formatPunctualityLabel(checkIn.status, checkIn.diffMinutes))}</span>`
@@ -3250,6 +3271,7 @@ reportDialog.addEventListener('click', (event) => {
   if (!lightboxBtn?.dataset.openLightboxUrl) return
   workspaceUi.openPhotoLightbox({
     imageUrl: lightboxBtn.dataset.openLightboxUrl,
+    fileId: lightboxBtn.dataset.openLightboxFileId,
     title: lightboxBtn.dataset.openLightboxTitle || 'Comprovante da viagem',
     meta: lightboxBtn.dataset.openLightboxMeta || '',
     externalUrl: lightboxBtn.dataset.openLightboxExt || lightboxBtn.dataset.openLightboxUrl,
@@ -4236,6 +4258,7 @@ function handleMessageListClick(event: Event) {
       const meta = `${msg.senderName} · ${msg.photoHosting === 'own-drive' ? `Google Drive de ${msg.photoHostName || msg.senderName}` : `Drive compartilhado (${msg.photoHostName || 'Administração'})`}`
       workspaceUi.openPhotoLightbox({
         imageUrl: msg.photoUrl,
+        fileId: msg.photoFileId,
         title,
         meta,
         externalUrl: msg.photoFileId ? `https://drive.google.com/file/d/${msg.photoFileId}/view` : msg.photoUrl,
@@ -4431,6 +4454,31 @@ document.querySelector<HTMLButtonElement>('#close-lightbox-dialog')?.addEventLis
 lightboxDialog.addEventListener('click', (event) => {
   if (event.target === lightboxDialog) lightboxDialog.close()
 })
+lightboxDialog.addEventListener('close', () => {
+  document.querySelector<HTMLImageElement>('#lightbox-image')?.removeAttribute('src')
+  document.querySelector<HTMLIFrameElement>('#lightbox-iframe')?.removeAttribute('src')
+})
+
+document.addEventListener('error', (event) => {
+  const target = event.target
+  if (!(target instanceof HTMLImageElement) || target.dataset.drivePreviewImg !== '1') return
+  const remaining = (target.dataset.driveFallbacks || '').split('|').filter(Boolean)
+  if (remaining.length > 0) {
+    const [nextSrc, ...rest] = remaining
+    target.dataset.driveFallbacks = rest.join('|')
+    target.src = nextSrc
+    return
+  }
+  target.classList.add('is-hidden')
+  const triggerBtn = target.closest('button')
+  if (triggerBtn && !triggerBtn.querySelector('.preview-fallback-badge')) {
+    triggerBtn.classList.add('is-preview-fallback')
+    const badge = document.createElement('span')
+    badge.className = 'preview-fallback-badge'
+    badge.textContent = '📷 Abrir prévia no Drive'
+    triggerBtn.append(badge)
+  }
+}, true)
 
 document.querySelector<HTMLButtonElement>('#admin-schedules-tab')!.addEventListener('click', () => {
   activeAdminPanel = 'schedules'
@@ -4508,6 +4556,7 @@ document.querySelector<HTMLDivElement>('#completed-list')!.addEventListener('cli
   if (lightboxBtn?.dataset.openLightboxUrl) {
     workspaceUi.openPhotoLightbox({
       imageUrl: lightboxBtn.dataset.openLightboxUrl,
+      fileId: lightboxBtn.dataset.openLightboxFileId,
       title: lightboxBtn.dataset.openLightboxTitle || 'Comprovante da viagem',
       meta: lightboxBtn.dataset.openLightboxMeta || '',
       externalUrl: lightboxBtn.dataset.openLightboxExt || lightboxBtn.dataset.openLightboxUrl,
@@ -4528,6 +4577,7 @@ document.querySelector<HTMLDivElement>('#admin-schedule-list')!.addEventListener
   if (lightboxBtn?.dataset.openLightboxUrl) {
     workspaceUi.openPhotoLightbox({
       imageUrl: lightboxBtn.dataset.openLightboxUrl,
+      fileId: lightboxBtn.dataset.openLightboxFileId,
       title: lightboxBtn.dataset.openLightboxTitle || 'Comprovante da viagem',
       meta: lightboxBtn.dataset.openLightboxMeta || '',
       externalUrl: lightboxBtn.dataset.openLightboxExt || lightboxBtn.dataset.openLightboxUrl,

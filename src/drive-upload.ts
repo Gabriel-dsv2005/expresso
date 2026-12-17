@@ -124,7 +124,10 @@ async function performDriveUpload(
         reject(new Error(message.error || 'Não foi possível enviar a imagem para o Google Drive.'))
         return
       }
-      resolve({ imageUrl: message.imageUrl, fileId: message.fileId })
+      const normalizedUrl = /^[\w-]{10,}$/.test(message.fileId)
+        ? `https://drive.google.com/thumbnail?id=${encodeURIComponent(message.fileId)}&sz=w1600`
+        : message.imageUrl
+      resolve({ imageUrl: normalizedUrl, fileId: message.fileId })
     }
 
     window.addEventListener('message', onMessage)

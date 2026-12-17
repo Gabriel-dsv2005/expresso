@@ -100,7 +100,7 @@ function uploadImage_(request) {
 
   return {
     fileId: file.getId(),
-    imageUrl: 'https://drive.google.com/uc?export=view&id=' + encodeURIComponent(file.getId()),
+    imageUrl: 'https://drive.google.com/thumbnail?id=' + encodeURIComponent(file.getId()) + '&sz=w1600',
   };
 }
 

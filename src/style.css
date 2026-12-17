@@ -3129,6 +3129,7 @@ body[data-pro-theme]:not([data-pro-theme="padrao"]) .admin-mention-badge {
 .photo-lightbox-stage {
   display: grid;
   place-items: center;
+  gap: 10px;
   padding: 16px;
   max-height: calc(92vh - 76px);
   overflow: auto;
@@ -3138,6 +3139,21 @@ body[data-pro-theme]:not([data-pro-theme="padrao"]) .admin-mention-badge {
   max-height: 76vh;
   border-radius: 8px;
   object-fit: contain;
+}
+.photo-lightbox-status {
+  padding: 10px 14px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, .06);
+  color: #b7ccd7;
+  font-size: 13px;
+  text-align: center;
+}
+.photo-lightbox-iframe {
+  width: 100%;
+  height: min(74vh, 640px);
+  border: 0;
+  border-radius: 8px;
+  background: #091217;
 }
 
 .workspace-confirm-body {
@@ -4230,6 +4246,39 @@ body[data-pro-theme]:not([data-pro-theme="padrao"]) .workspace-warning {
   border-color: var(--accent);
   background: var(--accent-soft);
   color: var(--text-main);
+}
+
+.proof-thumb-btn.is-preview-fallback,
+.trip-proof-thumb-btn.is-preview-fallback,
+.chat-proof-img-btn.is-preview-fallback {
+  display: grid;
+  place-items: center;
+  min-height: 118px;
+  padding: 16px;
+  background: #132530;
+  cursor: pointer;
+}
+
+.proof-thumb-btn.is-preview-fallback {
+  min-height: 170px;
+}
+
+.preview-fallback-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 12px;
+  border: 1px solid rgba(155, 203, 227, .35);
+  border-radius: 8px;
+  background: rgba(255, 255, 255, .08);
+  color: #e4edf1;
+  font-size: 12.6px;
+  font-weight: 700;
+}
+
+.report-existing-photo-chip.is-preview-fallback .preview-fallback-badge {
+  padding: 3px 7px;
+  font-size: 11.2px;
 }
 
 

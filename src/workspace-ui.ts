@@ -7,6 +7,8 @@ import {
   createSharedFolderInOwnDrive,
   deletePersonalDriveFile,
   formatBytes,
+  getDriveEmbedPreviewUrl,
+  getDriveImageCandidates,
   getDriveStorageInfo,
   hasGoogleWorkspaceToken,
   onWorkspaceTokenChange,
@@ -517,17 +519,101 @@ export function initializeWorkspace(
     callbacks.onProofsChange?.()
   }
 
-  function openPhotoLightbox(opts: { imageUrl: string; title: string; meta: string; externalUrl?: string }) {
+  let lightboxSessionToken = 0
+
+  function openPhotoLightbox(opts: { imageUrl: string; title: string; meta: string; externalUrl?: string; fileId?: string }) {
     const dialog = document.querySelector<HTMLDialogElement>('#photo-lightbox-dialog')
     const img = document.querySelector<HTMLImageElement>('#lightbox-image')
+    const iframe = document.querySelector<HTMLIFrameElement>('#lightbox-iframe')
+    const statusEl = document.querySelector<HTMLDivElement>('#lightbox-status')
+    const toggleBtn = document.querySelector<HTMLButtonElement>('#lightbox-toggle-drive-preview')
     const titleEl = document.querySelector<HTMLElement>('#lightbox-title')
     const metaEl = document.querySelector<HTMLElement>('#lightbox-meta')
     const linkEl = document.querySelector<HTMLAnchorElement>('#lightbox-external-link')
     if (!dialog || !img || !titleEl || !metaEl || !linkEl) return
+
+    lightboxSessionToken += 1
+    const token = lightboxSessionToken
+
+    const embedUrl = getDriveEmbedPreviewUrl(opts.imageUrl, opts.fileId) ||
+      (opts.externalUrl ? getDriveEmbedPreviewUrl(opts.externalUrl, opts.fileId) : null)
+    const candidates = getDriveImageCandidates(opts.imageUrl, opts.fileId, 1600)
+    if (candidates.length === 0 && opts.imageUrl) candidates.push(opts.imageUrl)
+
+    let candidateIndex = 0
+    let showingEmbed = false
+
+    const setStatus = (message: string | null) => {
+      if (!statusEl) return
+      statusEl.textContent = message || ''
+      statusEl.classList.toggle('is-hidden', !message)
+    }
+
+    const showEmbedMode = (fallbackNotice?: string) => {
+      if (!embedUrl || !iframe) return false
+      showingEmbed = true
+      img.classList.add('is-hidden')
+      img.removeAttribute('src')
+      iframe.classList.remove('is-hidden')
+      iframe.src = embedUrl
+      setStatus(fallbackNotice || null)
+      if (toggleBtn) {
+        toggleBtn.classList.remove('is-hidden')
+        toggleBtn.textContent = 'Ver imagem direta'
+      }
+      return true
+    }
+
+    const tryNextImage = () => {
+      if (lightboxSessionToken !== token) return
+      if (candidateIndex >= candidates.length) {
+        if (!showEmbedMode()) {
+          img.classList.add('is-hidden')
+          setStatus('Não foi possível carregar a prévia aqui. Clique em "Abrir no Drive" acima.')
+        }
+        return
+      }
+      const nextUrl = candidates[candidateIndex]
+      candidateIndex += 1
+      showingEmbed = false
+      if (iframe) {
+        iframe.classList.add('is-hidden')
+        iframe.removeAttribute('src')
+      }
+      img.classList.remove('is-hidden')
+      setStatus('Carregando visualização...')
+      img.src = nextUrl
+      if (toggleBtn) {
+        toggleBtn.classList.toggle('is-hidden', !embedUrl)
+        toggleBtn.textContent = 'Prévia do Drive'
+      }
+    }
+
+    img.onload = () => {
+      if (lightboxSessionToken !== token || showingEmbed) return
+      setStatus(null)
+    }
+    img.onerror = () => {
+      if (lightboxSessionToken !== token || showingEmbed) return
+      tryNextImage()
+    }
+
+    if (toggleBtn) {
+      toggleBtn.onclick = () => {
+        if (lightboxSessionToken !== token) return
+        if (showingEmbed) {
+          candidateIndex = 0
+          tryNextImage()
+        } else {
+          showEmbedMode()
+        }
+      }
+    }
+
     titleEl.textContent = opts.title || 'Comprovante da viagem'
     metaEl.textContent = opts.meta || ''
-    img.src = opts.imageUrl
     linkEl.href = opts.externalUrl || opts.imageUrl
+    tryNextImage()
     dialog.showModal()
   }
 

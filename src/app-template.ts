@@ -780,12 +780,15 @@ export function createAppTemplate(prefixEntryCount: string, prefixCompanyCount: 
         <small id="lightbox-meta"></small>
       </div>
       <div class="photo-lightbox-actions">
+        <button type="button" class="secondary-button is-hidden" id="lightbox-toggle-drive-preview">Prévia do Drive</button>
         <a id="lightbox-external-link" class="secondary-button" href="#" target="_blank" rel="noopener noreferrer">Abrir no Drive</a>
         <button type="button" class="icon-button" id="close-lightbox-dialog" aria-label="Fechar visualização">×</button>
       </div>
     </div>
     <div class="photo-lightbox-stage">
-      <img id="lightbox-image" alt="Foto de comprovante ampliada">
+      <div id="lightbox-status" class="photo-lightbox-status is-hidden">Carregando visualização...</div>
+      <img id="lightbox-image" alt="Foto de comprovante ampliada" referrerpolicy="no-referrer">
+      <iframe id="lightbox-iframe" class="photo-lightbox-iframe is-hidden" title="Pré-visualização do Google Drive" allow="autoplay"></iframe>
     </div>
   </dialog>
 
