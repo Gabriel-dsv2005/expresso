@@ -12,6 +12,7 @@ import {
   getDriveStorageInfo,
   hasGoogleWorkspaceToken,
   onWorkspaceTokenChange,
+  optimizeImageForUpload,
   uploadProofToPersonalDrive,
   type DriveStorageInfo,
 } from './google-workspace'
@@ -55,6 +56,7 @@ export interface UploadProofInput {
   scheduleId?: string
   groupId?: string
   preferredMode?: ProofHostingPreference
+  onStageChange?: (stageLabel: string) => void
 }
 
 export interface UploadedProofResult {
@@ -379,13 +381,17 @@ export function initializeWorkspace(
       })
       if (!confirmed) return null
 
+      input.onStageChange?.('Otimizando foto...')
+      const preparedFile = await optimizeImageForUpload(file)
+      input.onStageChange?.('Enviando para o Drive...')
       const idToken = await currentUser!.getIdToken()
-      const result = await bridgeUploadProof(file, idToken, {
+      const result = await bridgeUploadProof(preparedFile, idToken, {
         endpointUrl: scriptUrl,
         route,
         prefix,
         targetFolderId: sharedConfig.sharedFolderId,
       })
+      input.onStageChange?.('Salvando comprovante...')
       const proofId = await saveProofRecord(input, {
         imageUrl: result.imageUrl,
         fileId: result.fileId,
@@ -407,6 +413,7 @@ export function initializeWorkspace(
     }
 
     if (preferred === 'own-drive' && !ownConnected) {
+      input.onStageChange?.('Conectando Google Drive...')
       const ok = await connectPersonalDrive()
       if (!ok || !hasGoogleWorkspaceToken(currentUser.uid)) {
         return null
@@ -414,6 +421,7 @@ export function initializeWorkspace(
     }
 
     if (hasGoogleWorkspaceToken(currentUser.uid)) {
+      input.onStageChange?.('Aguardando confirmação...')
       const confirmed = await confirmWorkspaceAction({
         title: 'Enviar foto para seu Google Drive',
         description: 'Esta foto será salva na pasta "Expresso Horizonte - Comprovantes" do seu Google Drive e compartilhada com link de visualização para a equipe.',
@@ -428,7 +436,11 @@ export function initializeWorkspace(
       if (!confirmed) return null
 
       try {
-        const result = await uploadProofToPersonalDrive(file, { route, prefix })
+        input.onStageChange?.('Otimizando foto...')
+        const preparedFile = await optimizeImageForUpload(file)
+        input.onStageChange?.('Enviando para o Drive...')
+        const result = await uploadProofToPersonalDrive(preparedFile, { route, prefix })
+        input.onStageChange?.('Salvando comprovante...')
         const proofId = await saveProofRecord(input, {
           imageUrl: result.imageUrl,
           fileId: result.fileId,

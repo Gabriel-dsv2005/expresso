@@ -3310,11 +3310,14 @@ document.querySelector<HTMLButtonElement>('#report-add-photo-btn')?.addEventList
   if (!activeReportScheduleId || !pendingReportPhotoFile) return
   const schedule = schedules.find((item) => item.id === activeReportScheduleId)
   if (!schedule) return
+  const addBtn = document.querySelector<HTMLButtonElement>('#report-add-photo-btn')!
+  if (addBtn.disabled) return
   const captionInput = document.querySelector<HTMLInputElement>('#report-photo-caption')
   const caption = captionInput?.value.trim() || 'Foto do relatório final'
   const preferredMode = (document.querySelector<HTMLSelectElement>('#report-photo-hosting')?.value || 'auto') as ProofHostingPreference
-  const addBtn = document.querySelector<HTMLButtonElement>('#report-add-photo-btn')!
+  const originalLabel = addBtn.textContent || 'Anexar foto'
   addBtn.disabled = true
+  addBtn.textContent = 'Aguardando...'
   void workspaceUi.uploadTripProofPhoto({
     file: pendingReportPhotoFile,
     route: schedule.route,
@@ -3322,6 +3325,9 @@ document.querySelector<HTMLButtonElement>('#report-add-photo-btn')?.addEventList
     caption,
     scheduleId: schedule.id,
     preferredMode,
+    onStageChange: (stageLabel) => {
+      addBtn.textContent = stageLabel
+    },
   }).then((res) => {
     if (!res) return
     stagedReportPhotos.push({
@@ -3342,6 +3348,7 @@ document.querySelector<HTMLButtonElement>('#report-add-photo-btn')?.addEventList
     showToast(error instanceof Error ? error.message : 'Erro ao enviar foto do relatório.')
   }).finally(() => {
     addBtn.disabled = false
+    addBtn.textContent = originalLabel
   })
 })
 
@@ -3409,7 +3416,10 @@ document.querySelector<HTMLFormElement>('#report-form')!.addEventListener('submi
   const finalCheckIns = allCurrentRecorded ? schedule.checkIns : (latestArchived?.checkIns ?? schedule.checkIns)
 
   const finalizeButton = document.querySelector<HTMLButtonElement>('#finalize-trip-button')!
+  if (finalizeButton.disabled) return
+  const originalFinalizeHtml = finalizeButton.innerHTML
   finalizeButton.disabled = true
+  finalizeButton.textContent = pendingReportPhotoFile ? 'Aguardando confirmação...' : 'Finalizando viagem...'
   void (async () => {
     const completedAtIso = new Date().toISOString()
     try {
@@ -3423,9 +3433,11 @@ document.querySelector<HTMLFormElement>('#report-form')!.addEventListener('submi
           caption,
           scheduleId: schedule.id,
           preferredMode,
+          onStageChange: (stageLabel) => {
+            finalizeButton.textContent = stageLabel
+          },
         })
         if (!uploaded) {
-          finalizeButton.disabled = false
           return
         }
         stagedReportPhotos.push({
@@ -3441,6 +3453,7 @@ document.querySelector<HTMLFormElement>('#report-form')!.addEventListener('submi
         clearPendingReportPhoto()
       }
 
+      finalizeButton.textContent = 'Finalizando viagem...'
       const tripPhotos = collectTripPhotos(
         { scheduleId: schedule.id, checkIns: finalCheckIns, photos: latestArchived?.photos ?? [] },
         stagedReportPhotos,
@@ -3548,6 +3561,7 @@ document.querySelector<HTMLFormElement>('#report-form')!.addEventListener('submi
       showToast(`Não foi possível finalizar a viagem: ${firebaseErrorMessage(error)}`)
     } finally {
       finalizeButton.disabled = false
+      finalizeButton.innerHTML = originalFinalizeHtml
     }
   })()
 })
@@ -3706,10 +3720,14 @@ document.querySelector<HTMLFormElement>('#checkin-form')!.addEventListener('subm
   }
 
   const submitButton = document.querySelector<HTMLButtonElement>('#checkin-submit-button')!
-  submitButton.disabled = true
+  if (submitButton.disabled) return
+  const originalSubmitHtml = submitButton.innerHTML
   const preferredMode = (document.querySelector<HTMLSelectElement>('#checkin-photo-hosting')?.value || 'auto') as ProofHostingPreference
   const selectedFile = pendingCheckInPhotoFile
   const keptExistingPhoto = existingCheckInPhoto
+
+  submitButton.disabled = true
+  submitButton.textContent = selectedFile ? 'Aguardando confirmação...' : 'Salvando ponto...'
 
   void (async () => {
     try {
@@ -3723,6 +3741,9 @@ document.querySelector<HTMLFormElement>('#checkin-form')!.addEventListener('subm
           caption,
           scheduleId: schedule.id,
           preferredMode,
+          onStageChange: (stageLabel) => {
+            submitButton.textContent = stageLabel
+          },
         })
         if (!uploaded) {
           return
@@ -3740,6 +3761,7 @@ document.querySelector<HTMLFormElement>('#checkin-form')!.addEventListener('subm
         }
       }
 
+      submitButton.textContent = 'Salvando ponto...'
       const nextCheckIns: Record<string, JourneyCheckIn> = {
         ...schedule.checkIns,
         [String(targetStage.index)]: {
@@ -3752,7 +3774,9 @@ document.querySelector<HTMLFormElement>('#checkin-form')!.addEventListener('subm
         },
       }
       await updateDoc(doc(firestore, 'schedules', schedule.id), { checkIns: nextCheckIns })
+      schedule.checkIns = nextCheckIns
       checkInDialog.close()
+      render()
       showToast(
         attachedPhoto && selectedFile
           ? `Ponto e foto salvos: ${formatPunctualityLabel(status, diffMinutes)}.`
@@ -3763,6 +3787,7 @@ document.querySelector<HTMLFormElement>('#checkin-form')!.addEventListener('subm
       showToast(`Não foi possível registrar o ponto: ${error instanceof Error ? error.message : firebaseErrorMessage(error)}`)
     } finally {
       submitButton.disabled = false
+      submitButton.innerHTML = originalSubmitHtml
     }
   })()
 })

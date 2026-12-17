@@ -57,6 +57,7 @@ export function getDriveEmbedPreviewUrl(url: string, explicitFileId?: string): s
 let cachedAccessToken: string | null = null
 let cachedTokenUid: string | null = null
 let cachedTokenExpiresAt = 0
+let cachedProofFolder: { uid: string; id: string; webViewLink: string } | null = null
 
 const tokenListeners = new Set<() => void>()
 
@@ -128,6 +129,7 @@ export function clearGoogleWorkspaceToken(): void {
   cachedAccessToken = null
   cachedTokenUid = null
   cachedTokenExpiresAt = 0
+  cachedProofFolder = null
   if (hadToken) notifyTokenListeners()
 }
 
@@ -523,13 +525,72 @@ export async function createSharedFolderInOwnDrive(
   return folder
 }
 
+export async function optimizeImageForUpload(file: File): Promise<File> {
+  if (file.type === 'image/gif' || file.size <= 450 * 1024) {
+    return file
+  }
+  try {
+    const bitmap = await createImageBitmap(file)
+    try {
+      const maxDimension = 1600
+      const longestSide = Math.max(bitmap.width, bitmap.height)
+      const scale = longestSide > maxDimension ? maxDimension / longestSide : 1
+      const targetWidth = Math.max(1, Math.round(bitmap.width * scale))
+      const targetHeight = Math.max(1, Math.round(bitmap.height * scale))
+      const canvas = document.createElement('canvas')
+      canvas.width = targetWidth
+      canvas.height = targetHeight
+      const ctx = canvas.getContext('2d')
+      if (!ctx) return file
+      ctx.drawImage(bitmap, 0, 0, targetWidth, targetHeight)
+
+      const encode = (mime: string, quality: number) =>
+        new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, mime, quality))
+
+      const webpBlob = await encode('image/webp', 0.86)
+      const bestBlob = webpBlob && webpBlob.size > 0 && webpBlob.type === 'image/webp'
+        ? webpBlob
+        : await encode('image/jpeg', 0.86)
+      if (!bestBlob || bestBlob.size >= file.size * 0.92) {
+        return file
+      }
+      const ext = bestBlob.type === 'image/webp' ? 'webp' : 'jpg'
+      const base = file.name.replace(/\.[^.]+$/, '') || 'comprovante'
+      return new File([bestBlob], `${base}.${ext}`, {
+        type: bestBlob.type,
+        lastModified: file.lastModified,
+      })
+    } finally {
+      bitmap.close()
+    }
+  } catch {
+    return file
+  }
+}
+
+async function getProofFolderCached(): Promise<{ id: string; webViewLink: string }> {
+  const uid = firebaseAuth.currentUser?.uid ?? 'anon'
+  if (cachedProofFolder && cachedProofFolder.uid === uid) {
+    return { id: cachedProofFolder.id, webViewLink: cachedProofFolder.webViewLink }
+  }
+  const folder = await findOrCreateFolder(DEFAULT_PROOF_FOLDER_NAME)
+  cachedProofFolder = { uid, id: folder.id, webViewLink: folder.webViewLink }
+  return folder
+}
+
 export async function uploadProofToPersonalDrive(
   file: File,
   meta: { route?: string; prefix?: string },
 ): Promise<{ fileId: string; imageUrl: string; webViewLink: string; ownerName: string }> {
   let ownerName = firebaseAuth.currentUser?.displayName || 'Minha conta Google'
-  try {
-    const storage = await getDriveStorageInfo()
+
+  const [storageResult, folderResult] = await Promise.allSettled([
+    getDriveStorageInfo(),
+    getProofFolderCached(),
+  ])
+
+  if (storageResult.status === 'fulfilled') {
+    const storage = storageResult.value
     ownerName = storage.userDisplayName || ownerName
     if (
       !storage.hasUnlimitedQuota &&
@@ -538,7 +599,8 @@ export async function uploadProofToPersonalDrive(
     ) {
       throw new DriveQuotaInsufficientError('Espaço insuficiente no seu Google Drive pessoal.')
     }
-  } catch (err) {
+  } else {
+    const err = storageResult.reason
     if (
       err instanceof DriveQuotaInsufficientError ||
       err instanceof DriveApiDisabledError ||
@@ -546,10 +608,13 @@ export async function uploadProofToPersonalDrive(
     ) {
       throw err
     }
-    // Continue upload attempt even if storageQuota precheck wasn't available under drive.file
   }
 
-  const folder = await findOrCreateFolder(DEFAULT_PROOF_FOLDER_NAME)
+  if (folderResult.status === 'rejected') {
+    throw folderResult.reason
+  }
+  const folder = folderResult.value
+
   const sanitizedBase = file.name.replace(/[^\w.-]/g, '_').slice(0, 70) || 'comprovante.png'
   const prefixTag = meta.prefix ? `${meta.prefix.replace(/[^\w-]/g, '')}_` : ''
   const routeTag = meta.route ? `${meta.route.replace(/[^\w-]/g, '_').slice(0, 28)}_` : ''

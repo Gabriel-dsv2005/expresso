@@ -145,7 +145,8 @@ h1 { margin: 10px 0 7px; color: #193446; font: 800 clamp(30px, 3.2vw, 40px)/1.2 
 .page-description { margin: 0; color: #7e8e97; font-size: 17.2px; line-height: 1.6; }
 .primary-button { display: inline-flex; min-height: 42px; align-items: center; justify-content: center; gap: 8px; padding: 0 16px; border: 0; border-radius: 8px; color: #fff; background: #173c50; box-shadow: 0 4px 10px rgba(20,54,71,.12); font-size: 15.8px; font-weight: 600; white-space: nowrap; transition: background .2s, transform .2s, box-shadow .2s; }
 #add-schedule { flex-shrink: 0; padding: 0 18px; }
-.primary-button:hover { transform: translateY(-1px); background: #214e64; box-shadow: 0 6px 14px rgba(20,54,71,.16); }
+.primary-button:hover:not(:disabled) { transform: translateY(-1px); background: #214e64; box-shadow: 0 6px 14px rgba(20,54,71,.16); }
+.primary-button:disabled, .secondary-button:disabled { opacity: .56; cursor: wait; transform: none; box-shadow: none; pointer-events: none; }
 .primary-button svg { width: 16px; height: 16px; flex-shrink: 0; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; }
 
 .stats-row { display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 14px; margin-top: 30px; }
@@ -3156,9 +3157,14 @@ body[data-pro-theme]:not([data-pro-theme="padrao"]) .admin-mention-badge {
   background: #091217;
 }
 
+.workspace-confirm-dialog {
+  width: min(560px, calc(100vw - 30px));
+  margin: auto;
+}
 .workspace-confirm-body {
   display: grid;
   gap: 14px;
+  padding: 24px;
 }
 .workspace-confirm-details {
   display: grid;
