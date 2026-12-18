@@ -19,7 +19,7 @@ import type {
   YesNoAnswer,
 } from './app-types'
 import { enableEnterToSend } from './chat-input'
-import { formatDate, formatDatePart } from './date-format'
+import { formatDate, formatDatePart, formatDateTimeSafe } from './date-format'
 import { firebaseErrorMessage } from './firebase-errors'
 import { getChatMessage, getCompletedTrip, getGroupChat, getProfile, getSchedule } from './firestore-mappers'
 import { escapeHtml } from './html'
@@ -1656,9 +1656,7 @@ function renderAdminSchedules() {
     list.innerHTML = `<div class="workspace-proof-gallery">${allProofs.map((proof) => {
       const when = proof.createdAt
         ? new Intl.DateTimeFormat('pt-BR', { dateStyle: 'short', timeStyle: 'short' }).format(proof.createdAt.toDate())
-        : proof.createdAtIso
-          ? new Intl.DateTimeFormat('pt-BR', { dateStyle: 'short', timeStyle: 'short' }).format(new Date(proof.createdAtIso))
-          : 'Agora'
+        : (proof.createdAtIso ? formatDateTimeSafe(proof.createdAtIso) : '') || 'Agora'
       const hostLabel = proof.hostingMode === 'own-drive'
         ? `Drive de ${proof.hostOwnerName || proof.driverName}`
         : `Drive compartilhado (${proof.hostOwnerName || 'Desenvolvimento'})`
@@ -1727,9 +1725,10 @@ function renderAdminSchedules() {
   }
 
   list.innerHTML = activeItems.map((schedule) => {
-    const mentionLabel = schedule.mentionedUid
-      ? `<span class="admin-mention-badge">Indicada para @${escapeHtml(schedule.mentionedName || 'Membro')}${schedule.pinnedForMentioned ? ' · fixada' : ''}</span>`
-      : ''
+    try {
+      const mentionLabel = schedule.mentionedUid
+        ? `<span class="admin-mention-badge">Indicada para @${escapeHtml(schedule.mentionedName || 'Membro')}${schedule.pinnedForMentioned ? ' · fixada' : ''}</span>`
+        : ''
     if (!showingInUse) {
       return `
         <article class="admin-schedule-card">
@@ -1812,9 +1811,7 @@ function renderAdminSchedules() {
             const p = entries.filter((e) => e.status === 'pontual').length
             const ad = entries.filter((e) => e.status === 'adiantado').length
             const at = entries.filter((e) => e.status === 'atrasado').length
-            const when = report.completedAt
-              ? new Intl.DateTimeFormat('pt-BR', { dateStyle: 'short', timeStyle: 'short' }).format(new Date(report.completedAt))
-              : ''
+            const when = report.completedAt ? formatDateTimeSafe(report.completedAt) : ''
             return `<div class="admin-archived-item"><strong>Relatório #${reportIdx + 1}</strong>${when ? ` · ${escapeHtml(when)}` : ''} · ${p} pontual, ${ad} adiantado, ${at} atrasado</div>`
           }).join('')}
         </div>`
@@ -1848,6 +1845,20 @@ function renderAdminSchedules() {
         ${scheduleProofsHtml}
         ${archivedReportsHtml}
       </article>`
+    } catch (error) {
+      console.error('Erro ao renderizar escala administrativa.', schedule.id, error)
+      return `
+        <article class="admin-schedule-card">
+          <div class="admin-schedule-info">
+            <h3>${escapeHtml(schedule.route || 'Escala')}</h3>
+            <p>${escapeHtml(schedule.company || 'Expresso Horizonte')}</p>
+          </div>
+          <div class="admin-schedule-actions">
+            <button type="button" class="secondary-button" data-edit-schedule="${escapeHtml(schedule.id)}">Editar</button>
+            <button type="button" class="admin-delete-button" data-delete-schedule="${escapeHtml(schedule.id)}">Excluir</button>
+          </div>
+        </article>`
+    }
   }).join('')
 }
 
@@ -2546,7 +2557,8 @@ function render() {
       </div>`
   } else {
     scheduleList.innerHTML = visibleSchedules.map((schedule) => {
-      const pinnedForMe = isPinnedForMe(schedule)
+      try {
+        const pinnedForMe = isPinnedForMe(schedule)
       const mentionedTargetName = schedule.mentionedUid === currentUser?.uid
         ? (currentProfile?.displayName || schedule.mentionedName || 'Você')
         : (schedule.mentionedName || 'Membro da equipe')
@@ -2629,6 +2641,22 @@ function render() {
               : `<span class="assigned-badge"><span>✓</span> COM VOCÊ</span><button class="release-button" data-release="${escapeHtml(schedule.id)}" type="button">Liberar escala</button>`}
           </div>
         </article>`
+      } catch (error) {
+        console.error('Erro ao renderizar escala na lista.', schedule.id, error)
+        return `
+          <article class="schedule-card">
+            <div class="date-block"><span>—</span><strong>—</strong></div>
+            <div class="schedule-main">
+              <div class="route-label"><span class="route-dot"></span>${escapeHtml(schedule.company || 'Expresso Horizonte')}</div>
+              <h3>${escapeHtml(schedule.route || 'Escala disponível')}</h3>
+            </div>
+            <div class="card-action">
+              ${isAvailableView
+                ? `<span class="open-badge"><span></span> LIVRE</span><button class="choose-button" data-choose="${escapeHtml(schedule.id)}" type="button">Escolher escala <span aria-hidden="true">→</span></button>`
+                : `<span class="assigned-badge"><span>✓</span> COM VOCÊ</span><button class="release-button" data-release="${escapeHtml(schedule.id)}" type="button">Liberar escala</button>`}
+            </div>
+          </article>`
+      }
     }).join('')
   }
 }
@@ -3194,9 +3222,7 @@ function openReportDialog(schedule: Schedule) {
           const p = rEntries.filter((e) => e.status === 'pontual').length
           const ad = rEntries.filter((e) => e.status === 'adiantado').length
           const at = rEntries.filter((e) => e.status === 'atrasado').length
-          const when = report.completedAt
-            ? new Intl.DateTimeFormat('pt-BR', { dateStyle: 'short', timeStyle: 'short' }).format(new Date(report.completedAt))
-            : 'Registrado'
+          const when = (report.completedAt ? formatDateTimeSafe(report.completedAt) : '') || 'Registrado'
           return `<div class="report-history-item"><strong>Relatório #${idx + 1} · ${escapeHtml(when)}</strong><span>${p} pontual · ${ad} adiantado · ${at} atrasado</span></div>`
         }).join('')}
       </div>`
